@@ -64,7 +64,7 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
 <div class="wrap">
   <header>
     <h1>Dice Grid · dice on the table</h1>
-    <p class="lede">Throw the dice into the tray. The tray is the same size as the grid and split into the same cells, and wherever the <b>white</b> die comes to rest picks the one cell that changes. Instead of pips it shows bands: its face is the tile that cell will get, with the same number of bands starting from the same corner, and it turns as the die turns. Pick <b>Straight</b> or <b>Curved</b> bands under Pattern; curved bands are quarter circles around the start corner and meet the curves in neighbouring cells. Tick <b>Reverse bands</b> to change the order: curved, a 1 is the longest arc and a 6 fills in down to the corner; straight, a 1 is the band nearest the middle and the rest alternate side to side outward until a 6 fills the tile. The <b>grey</b> die shows a colour sample instead of pips: whichever way up it lands, light ground with a dark band or dark ground with a light band, is how that cell is coloured. Where it lands doesn't matter. Under <b>Colour</b>, pick <b>Flip on each hit</b> to take the grey die off the table and instead swap a cell between light and dark every time the white die lands on it again; an empty cell instead takes the opposite colour to the last cell a throw changed, or <b>Keep</b> to leave colours as they are. Throw with the button or Space, or press in the tray and flick.</p>
+    <p class="lede">Throw the dice into the tray. The tray is the same size as the grid and split into the same cells, and wherever the <b>white</b> die comes to rest picks the one cell that changes. Instead of pips it shows bands: its face is the tile that cell will get, with the same number of bands starting from the same corner, and it turns as the die turns. Pick <b>Straight</b> or <b>Curved</b> bands under Pattern; curved bands are quarter circles around the start corner and meet the curves in neighbouring cells. <b>Line</b> picks how the bands are drawn: clean, felt-tip marker, sketchy hand-drawn or wavy. Tick <b>Reverse bands</b> to change the order: curved, a 1 is the longest arc and a 6 fills in down to the corner; straight, a 1 is the band nearest the middle and the rest alternate side to side outward until a 6 fills the tile. The <b>grey</b> die shows a colour sample instead of pips: whichever way up it lands, light ground with a dark band or dark ground with a light band, is how that cell is coloured. Where it lands doesn't matter. Under <b>Colour</b>, pick <b>Flip on each hit</b> to take the grey die off the table and instead swap a cell between light and dark every time the white die lands on it again; an empty cell instead takes the opposite colour to the last cell a throw changed, or <b>Keep</b> to leave colours as they are. Throw with the button or Space, or press in the tray and flick.</p>
   </header>
 
   <div class="stages">
@@ -93,6 +93,14 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
       <select id="pattern" autocomplete="off">
         <option value="straight">Straight</option>
         <option value="curved" selected>Curved</option>
+      </select>
+    </label>
+    <label for="line-style">Line
+      <select id="line-style" autocomplete="off">
+        <option value="clean" selected>Clean</option>
+        <option value="marker">Marker</option>
+        <option value="sketchy">Sketchy</option>
+        <option value="wavy">Wavy</option>
       </select>
     </label>
     <label for="reverse"><input id="reverse" type="checkbox" checked autocomplete="off"> Reverse bands</label>
@@ -129,6 +137,7 @@ select { font: inherit; color: var(--fg); background: var(--surface); border: 1p
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+<script src="line-styles.js"></script>
 <script>
 // Dice Grid — p5.js sketch for the Generative Art project
 // ONE DIE AT A TIME VERSION (10 Nov 2026), built on the physical overlay version
@@ -353,6 +362,10 @@ const bandSlot = i => reverseBands ? 5 - i : i;
 // sides outward. Grid tiles work this out per tile in drawTile.
 const MIDDLE_OUT = [3, 2, 4, 1, 5, 0];
 const straightSlot = i => reverseBands ? MIDDLE_OUT[i] : i;
+function setLineStyle(v) {
+  lineStyle = v; buildGrid(); drawFaceKey(true); redraw();
+  if (typeof drawTray === 'function') drawTray();
+}
 function setPattern(v) {
   pattern = v; buildGrid(); drawFaceKey(true); redraw();
   if (typeof drawTray === 'function') drawTray();
@@ -362,14 +375,11 @@ function setPattern(v) {
 // radii (i + ½)·s/6 for i = 0..v−1, all inside the cell. Each arc meets the
 // two edges at that corner at (i + ½)·s/6 from it, which is also a slot
 // measured from the edge's other end, so curves join up across cells.
-function drawArcs(ctx, v, cx, cy, s, color) {
+function drawArcs(ctx, v, cx, cy, s, color, seed = 0) {
   const Q = s / 6;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = Q * bandRatio;
   for (let i = 0; i < v; i++) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, (bandSlot(i) + 0.5) * Q, 0, Math.PI * 2);
-    ctx.stroke();
+    const k = bandSlot(i);
+    arcBand(ctx, cx, cy, s, (k + 0.5) * Q, Q * bandRatio, color, seed + k * 7.31);
   }
 }
 
@@ -400,7 +410,7 @@ function drawTile(v, t, k, r, c, s, g, origin = null) {
   if (pattern === 'curved') {
     // turn die: 1 or 5 → bottom-left, 2 or 6 → top-left, 3 → top-right, 4 → bottom-right
     const q = (t - 1) % 4;
-    drawArcs(ctx, v, q >= 2 ? s : 0, q === 1 || q === 2 ? 0 : s, s, band);
+    drawArcs(ctx, v, q >= 2 ? s : 0, q === 1 || q === 2 ? 0 : s, s, band, r * 101.3 + c * 37.7);
     ctx.restore();
     p.pop();
     return;
@@ -437,8 +447,8 @@ function drawTile(v, t, k, r, c, s, g, origin = null) {
   // the other.
   let order = [0, 1, 2, 3, 4, 5].map(k => m0 - k);
   if (reverseBands) order.sort((a, b) => Math.abs(base + a * P) - Math.abs(base + b * P));
-  p.fill(band);
-  for (let i = 0; i < v; i++) p.rect(-s, base + order[i] * P - W / 2, s * 2, W);
+  for (let i = 0; i < v; i++)
+    straightBand(ctx, base + order[i] * P, E, W, band, r * 101.3 + c * 37.7 + order[i] * 7.31);
 
   ctx.restore();
   p.pop();
@@ -878,8 +888,10 @@ function drawBandFace(ctx, v, ds) {
   } else {
     ctx.rotate(Math.PI / 4);
     const D = s * Math.SQRT1_2, P = (s * Math.SQRT2) / 6, W = P * bandRatio;
-    ctx.fillStyle = INK;
-    for (let i = 0; i < v; i++) ctx.fillRect(-s, D - straightSlot(i) * P - W, s * 2, W);
+    for (let i = 0; i < v; i++) {
+      const k = straightSlot(i);
+      straightBand(ctx, D - k * P - W / 2, D, W, INK, k * 7.31);
+    }
   }
   ctx.restore();
   ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 0.75;
@@ -897,7 +909,7 @@ function drawInvertFace(ctx, v, ds) {
   ctx.fillStyle = ground; ctx.fillRect(-hs, -hs, s, s);
   ctx.rotate(Math.PI / 4);
   const W = ((s * Math.SQRT2) / 6) * bandRatio;      // same band width as a tile
-  ctx.fillStyle = band; ctx.fillRect(-s, -W / 2, s * 2, W);
+  straightBand(ctx, 0, s * Math.SQRT1_2, W, band, 3);
   ctx.restore();
   ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 0.75;
   ctx.strokeRect(-hs, -hs, s, s);
@@ -977,6 +989,7 @@ $('clear').addEventListener('click', () => clearGrid());
 $('size').addEventListener('change', e => setGridSize(+e.target.value));
 $('show').addEventListener('change', e => setShowDice(e.target.checked));
 $('colour-mode').addEventListener('change', e => setColourMode(e.target.value));
+$('line-style').addEventListener('change', e => setLineStyle(e.target.value));
 $('reverse').addEventListener('change', e => setReverse(e.target.checked));
 $('pattern').addEventListener('change', e => setPattern(e.target.value));
 </script>
