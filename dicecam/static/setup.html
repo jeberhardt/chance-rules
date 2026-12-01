@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dice camera · setup</title>
+<style>
+:root { --bg:#F6F7F9; --fg:#17181C; --muted:#5E6270; --line:#D7DAE0; --accent:#1F3A93; --surface:#fff; --warn:#E4572E; --ok:#2E7D4F;
+  --body: Inter, system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace; }
+@media (prefers-color-scheme: dark) { :root { --bg:#121318; --fg:#ECEEF1; --muted:#9A9FAD; --line:#2B2E37; --accent:#8EA6F0; --surface:#1B1D24; color-scheme: dark } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font-family:var(--body); }
+.wrap { max-width: 1100px; margin: 0 auto; padding: 22px 14px 60px; display: grid; gap: 16px; }
+h1 { margin:0; font-size:1.6rem; }
+h2 { margin: 6px 0 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+p { margin: 0; line-height: 1.5; }
+.panel { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:14px; display:grid; gap:12px; }
+.row { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; }
+button { font: 500 .92rem var(--body); background: var(--accent); color: var(--bg); border: 0; padding: 9px 16px; border-radius: 6px; cursor: pointer; }
+button.ghost { background: transparent; color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); }
+button:disabled { opacity: .5; cursor: default; }
+select, input { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; }
+input[type=number] { width: 6.5em; }
+label { display:inline-flex; gap:6px; align-items:center; color:var(--muted); font-size:.9rem; }
+.mono { font-family: var(--mono); font-size: .82rem; color: var(--muted); }
+#status { font-family: var(--mono); font-size: .9rem; padding: 10px 12px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); }
+#status[data-state=done] { border-color: var(--ok); }
+#status[data-state=unsure], #status[data-state=error] { border-color: var(--warn); }
+.view { position: relative; max-width: 100%; }
+.view img { display:block; max-width:100%; height:auto; border-radius:4px; background:#222; touch-action: manipulation; }
+.view.picking img { cursor: crosshair; outline: 3px solid var(--warn); }
+.dot { position:absolute; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%; background:var(--warn); border:2px solid #fff; pointer-events:none; }
+#items { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.item { display:grid; gap:6px; justify-items:start; }
+.item img { width:128px; height:128px; image-rendering: pixelated; border-radius:4px; }
+table { border-collapse: collapse; font-family: var(--mono); font-size: .82rem; }
+td, th { padding: 3px 10px 3px 0; text-align: left; }
+th { color: var(--muted); font-weight: 400; }
+.low { color: var(--warn); }
+ol { margin: 0; padding-left: 20px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="row" style="justify-content:space-between">
+    <h1>Dice camera · setup</h1>
+    <a href="/">Open the grid →</a>
+  </header>
+  <div id="status" aria-live="polite">Connecting…</div>
+
+  <div class="panel">
+    <div class="row">
+      <label>View <select id="view">
+        <option value="raw">Camera</option><option value="tray" selected>Tray (squared up)</option><option value="mask">What counts as dice</option>
+      </select></label>
+      <label><input type="checkbox" id="live" checked> Live</label>
+    </div>
+    <div class="view" id="viewbox"><img id="img" alt="Camera picture"></div>
+  </div>
+
+  <h2>1 · Tap the tray's corners</h2>
+  <div class="panel">
+    <p>Mount the camera straight above the tray. Then press <b>Tap corners</b> and tap the tray's four <i>inner</i> corners in this order: <b>top-left, top-right, bottom-right, bottom-left</b>. “Top-left” is the corner that should match row 1, column 1 of the grid.</p>
+    <div class="row">
+      <button id="pick">Tap corners</button>
+      <button class="ghost" id="pick-cancel" hidden>Cancel</button>
+      <span class="mono" id="pick-out"></span>
+    </div>
+  </div>
+
+  <h2>2 · Photograph the empty tray</h2>
+  <div class="panel">
+    <p>Take the dice out and keep hands and shadows away, then press the button. Dice are found by comparing with this photo, so redo it if the light or the camera moves.</p>
+    <div class="row">
+      <button id="bg">Photograph empty tray</button>
+      <button class="ghost" id="relock">Re-measure exposure</button>
+      <span class="mono" id="bg-out"></span>
+    </div>
+  </div>
+
+  <h2>3 · Teach it your dice</h2>
+  <div class="panel">
+    <ol>
+      <li>Throw both dice into the tray and let them stop.</li>
+      <li>Press <b>Capture dice</b>, check each label (it guesses once it has been trained), and press <b>Save labels</b>.</li>
+      <li>Repeat. Aim for about 15 photos of every face of each die, in different spots and angles. Then press <b>Train</b>.</li>
+    </ol>
+    <div class="row">
+      <button id="capture">Capture dice</button>
+      <button class="ghost" id="save" disabled>Save labels</button>
+      <button class="ghost" id="train">Train</button>
+      <span class="mono" id="train-out"></span>
+    </div>
+    <div id="items"></div>
+    <table id="counts"></table>
+  </div>
+
+  <h2>4 · Settings</h2>
+  <div class="panel">
+    <div class="row">
+      <label>Tray inner side, mm <input type="number" step="0.1" data-k="tray_mm"></label>
+      <label>Die side, mm <input type="number" step="0.5" data-k="die_mm"></label>
+      <label>Still for, s <input type="number" step="0.1" data-k="settle_s"></label>
+      <label>Min. confidence <input type="number" step="0.05" min="0" max="1" data-k="min_conf"></label>
+    </div>
+    <div class="row">
+      <label>Colour change <input type="number" step="1" data-k="ab_thresh"></label>
+      <label>Brightening <input type="number" step="1" data-k="l_thresh"></label>
+      <label>White die corner <select data-k="white_turn"><option value="bands">read from band sticker</option><option value="random">random (plain pip die)</option></select></label>
+      <label><input type="checkbox" data-k="require_grey"> Wait for the grey die</label>
+      <button class="ghost" id="save-cfg">Save settings</button>
+      <span class="mono" id="cfg-out"></span>
+    </div>
+    <p class="mono">If shadows or the felt show up in “What counts as dice”, raise Colour change and Brightening. If parts of the dice are missing, lower them.</p>
+  </div>
+
+  <h2>5 · Band stickers for the white die</h2>
+  <div class="panel">
+    <p>The camera reads the white die's corner and lean from band stickers like the ones on screen. <a href="/stickers.svg" target="_blank">Open the sticker sheet</a>, print it at 100% on sticker paper, cut out one set of six and stick one on each face, any way round. Without stickers, set “White die corner” to random.</p>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let LABELS = [], cfg = {};
+const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).then(r => r.json());
+
+// ---- live picture: fetch the next frame when the last one has loaded ----
+const img = $('img');
+function nextFrame() { img.src = `/frame.jpg?view=${$('view').value}&t=${Date.now()}`; }
+img.onload = () => { if ($('live').checked && !picking) setTimeout(nextFrame, 150); };
+img.onerror = () => setTimeout(nextFrame, 1000);
+$('view').onchange = nextFrame;
+$('live').onchange = () => { if ($('live').checked) nextFrame(); };
+
+// ---- status from the server ----
+const es = new EventSource('/events');
+es.addEventListener('status', e => {
+  const s = JSON.parse(e.data);
+  $('status').textContent = s.message;
+  $('status').dataset.state = s.state;
+});
+es.onerror = () => { $('status').textContent = 'Lost contact with the dice camera. Is server.py running?'; $('status').dataset.state = 'error'; };
+
+// ---- corner picking ----
+let picking = false, picks = [];
+const NAMES = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
+function clearDots() { document.querySelectorAll('.dot').forEach(d => d.remove()); }
+$('pick').onclick = () => {
+  picking = true; picks = []; clearDots();
+  $('view').value = 'raw'; img.src = `/frame.jpg?view=raw&t=${Date.now()}`;   // one still frame to tap on
+  $('viewbox').classList.add('picking');
+  $('pick-cancel').hidden = false;
+  $('pick-out').textContent = 'Tap the ' + NAMES[0] + ' corner';
+  $('viewbox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+$('pick-cancel').onclick = endPick;
+function endPick() {
+  picking = false; clearDots();
+  $('viewbox').classList.remove('picking'); $('pick-cancel').hidden = true;
+  nextFrame();
+}
+img.addEventListener('click', async e => {
+  if (!picking) return;
+  const b = img.getBoundingClientRect();
+  const fx = (e.clientX - b.left) / b.width, fy = (e.clientY - b.top) / b.height;
+  picks.push([fx * img.naturalWidth, fy * img.naturalHeight]);
+  const dot = document.createElement('div'); dot.className = 'dot';
+  dot.style.left = (fx * 100) + '%'; dot.style.top = (fy * 100) + '%';
+  $('viewbox').appendChild(dot);
+  if (picks.length < 4) { $('pick-out').textContent = 'Tap the ' + NAMES[picks.length] + ' corner'; return; }
+  const r = await post('/api/calibrate', { corners: picks });
+  $('pick-out').textContent = r.ok ? 'Saved. Now photograph the empty tray.' : ('Error: ' + r.error);
+  $('view').value = 'tray';
+  endPick();
+});
+
+// ---- background + exposure ----
+$('bg').onclick = async () => {
+  $('bg').disabled = true; $('bg-out').textContent = 'Photographing…';
+  const r = await post('/api/background');
+  $('bg-out').textContent = r.ok ? 'Done. Throw the dice to try it.' : ('Error: ' + r.error);
+  $('bg').disabled = false;
+};
+$('relock').onclick = async () => {
+  $('bg-out').textContent = 'Measuring the light…';
+  const r = await post('/api/relock');
+  $('bg-out').textContent = r.ok ? 'Exposure locked. Photograph the empty tray again.' : ('Error: ' + r.error);
+};
+
+// ---- labelling ----
+let captured = [];
+$('capture').onclick = async () => {
+  const r = await post('/api/capture');
+  captured = r.items;
+  $('items').innerHTML = captured.length ? '' : '<p class="mono">No dice found. Check the “What counts as dice” view.</p>';
+  for (const it of captured) {
+    const d = document.createElement('div'); d.className = 'item';
+    const opts = ['<option value="skip">skip</option>'].concat(LABELS.map(l => `<option ${l === it.guess ? 'selected' : ''}>${l}</option>`));
+    d.innerHTML = `<img src="${it.img}" alt="Captured die"><select data-id="${it.id}">${opts.join('')}</select>` +
+      (it.guess ? `<span class="mono">guess ${it.guess} · ${(it.p * 100).toFixed(0)}%</span>` : '');
+    $('items').appendChild(d);
+  }
+  $('save').disabled = !captured.length;
+};
+$('save').onclick = async () => {
+  const items = [...document.querySelectorAll('#items select')].map(s => ({ id: s.dataset.id, label: s.value }));
+  const r = await post('/api/label', { items });
+  $('train-out').textContent = `Saved ${r.saved}.`;
+  $('items').innerHTML = ''; $('save').disabled = true;
+  showCounts(r.counts);
+};
+$('train').onclick = async () => {
+  $('train').disabled = true; $('train-out').textContent = 'Training…';
+  const r = await post('/api/train');
+  $('train').disabled = false;
+  $('train-out').textContent = r.ok
+    ? `Trained on ${r.photos} photos in ${r.seconds} s` + (r.accuracy != null ? ` · checked on held-back photos: ${(r.accuracy * 100).toFixed(0)}% right` : ' · add more photos for an accuracy check')
+    : ('Error: ' + r.error);
+};
+function showCounts(c) {
+  const cell = n => `<td class="${n < 10 ? 'low' : ''}">${n}</td>`;
+  $('counts').innerHTML = '<tr><th></th>' + [1,2,3,4,5,6].map(v => `<th>${v}</th>`).join('') + '</tr>' +
+    ['white', 'grey'].map(k => `<tr><th>${k}</th>` + [1,2,3,4,5,6].map(v => cell(c[`${k}-${v}`] || 0)).join('') + '</tr>').join('');
+}
+
+// ---- settings ----
+function showConfig() {
+  document.querySelectorAll('[data-k]').forEach(el => {
+    const v = cfg[el.dataset.k];
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+  });
+}
+$('save-cfg').onclick = async () => {
+  const body = {};
+  document.querySelectorAll('[data-k]').forEach(el => {
+    body[el.dataset.k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? +el.value : el.value);
+  });
+  const r = await post('/api/config', body);
+  if (r.ok) { cfg = r.config; $('cfg-out').textContent = 'Saved.'; } else $('cfg-out').textContent = 'Error: ' + r.error;
+};
+
+fetch('/api/state').then(r => r.json()).then(s => { LABELS = s.labels; cfg = s.config; showConfig(); showCounts(s.counts); nextFrame(); });
+</script>
+</body>
+</html>

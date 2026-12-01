@@ -1,0 +1,628 @@
+#!/usr/bin/env python3
+"""Dice camera for the Dice Grid, running on a Raspberry Pi 5.
+
+A Pi camera looks straight down at the real dice tray. This program:
+  1. warps the camera picture so the tray fills a square (tap its corners once),
+  2. finds the dice against a photo of the empty tray,
+  3. waits until they have stopped moving,
+  4. reads each die with a classifier trained on your own dice, and the white
+     die's band corner and lean from its picture,
+  5. tells the grid page, which changes that one cell.
+
+It also serves the pages:  http://localhost:8000/        the grid (kiosk)
+                           http://localhost:8000/setup   calibrate + train
+Run:   python3 server.py            (Pi camera)
+       python3 server.py --usb 0    (a USB webcam instead)
+       python3 server.py --sim      (fake photos, for trying it anywhere)
+"""
+import argparse
+import base64
+import json
+import math
+import os
+import queue
+import random
+import threading
+import time
+import uuid
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+import cv2
+import numpy as np
+
+import vision
+from model import LABELS, FaceReader
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(HERE, "data")
+STATIC = os.path.join(HERE, "static")
+SAMPLES = os.path.join(DATA, "samples")
+CONFIG = os.path.join(DATA, "config.json")
+
+DEFAULTS = {
+    "corners": None,        # tray's inner corners in the camera picture: TL, TR, BR, BL
+    "tray_px": 600,         # side of the squared-up tray image the vision works on
+    "tray_mm": 127.3,       # inner side of the real tray (6 cells of 21.2 mm)
+    "die_mm": 16,           # side of the real dice
+    "ab_thresh": 18,        # colour change that counts as "die", 0-255 Lab units
+    "l_thresh": 35,         # brightening that counts as "die"
+    "settle_s": 0.8,        # dice must stay still this long before they're read
+    "min_conf": 0.6,        # classifier confidence needed to accept a reading
+    "white_turn": "bands",  # "bands": read the corner from the band sticker; "random"
+    "require_grey": True,   # wait for the grey die too
+    "lock_exposure": True,
+    "camera_size": [1280, 960],
+    "fps": 8,
+}
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    try:
+        with open(CONFIG) as f:
+            cfg.update(json.load(f))
+    except FileNotFoundError:
+        pass
+    return cfg
+
+
+def save_config(cfg):
+    os.makedirs(DATA, exist_ok=True)
+    with open(CONFIG, "w") as f:
+        json.dump(cfg, f, indent=2)
+
+
+# ---- cameras ------------------------------------------------------------------
+class PiCamera:
+    def __init__(self, cfg):
+        from picamera2 import Picamera2
+        self.cam = Picamera2()
+        w, h = cfg["camera_size"]
+        # "RGB888" in picamera2 is BGR byte order, which is what OpenCV wants
+        self.cam.configure(self.cam.create_video_configuration(main={"size": (w, h), "format": "RGB888"}))
+        self.cam.start()
+        time.sleep(1.5)
+        try:
+            self.cam.autofocus_cycle()          # Camera Module 3; others skip this
+        except Exception:
+            pass
+        if cfg["lock_exposure"]:
+            self.lock()
+
+    def lock(self):
+        """Freeze exposure and colour so the empty-tray photo stays comparable."""
+        try:
+            self.cam.set_controls({"AeEnable": True, "AwbEnable": True})
+            time.sleep(1.5)
+            md = self.cam.capture_metadata()
+            self.cam.set_controls({"AeEnable": False, "AwbEnable": False,
+                                   "ExposureTime": md["ExposureTime"], "AnalogueGain": md["AnalogueGain"],
+                                   "ColourGains": md["ColourGains"]})
+        except Exception as e:
+            print("exposure lock not available:", e)
+
+    def read(self):
+        return self.cam.capture_array()
+
+
+class UsbCamera:
+    def __init__(self, cfg, index):
+        self.cap = cv2.VideoCapture(index)
+        w, h = cfg["camera_size"]
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+
+    def lock(self):
+        pass
+
+    def read(self):
+        ok, f = self.cap.read()
+        if not ok:
+            time.sleep(0.2)
+            raise RuntimeError("no picture from the USB camera")
+        return f
+
+
+class SimSource:
+    def __init__(self, cfg):
+        from sim import SimCamera
+        self.sim = SimCamera(size=tuple(cfg["camera_size"]))
+        if not cfg.get("corners"):
+            cfg["corners"] = self.sim.corners       # pretend calibration was done
+
+    def lock(self):
+        pass
+
+    def empty_tray(self):
+        return self.sim.frame(False)
+
+    def read(self):
+        return self.sim.read()
+
+
+# ---- events to the pages (Server-Sent Events) -----------------------------------
+class Broadcaster:
+    def __init__(self):
+        self.clients = set()
+        self.lock = threading.Lock()
+
+    def add(self):
+        q = queue.Queue(maxsize=50)
+        with self.lock:
+            self.clients.add(q)
+        return q
+
+    def remove(self, q):
+        with self.lock:
+            self.clients.discard(q)
+
+    def send(self, event, data):
+        msg = f"event: {event}\ndata: {json.dumps(data)}\n\n".encode()
+        with self.lock:
+            for q in list(self.clients):
+                try:
+                    q.put_nowait(msg)
+                except queue.Full:
+                    pass
+
+
+# ---- deciding when a throw has landed -------------------------------------------
+class Tracker:
+    """A throw is read once the dice have held still for settle_s. After that
+    nothing is sent again until the tray clearly changes (dice picked up, moved
+    or emptied), so leaving dice on the table doesn't repeat the throw."""
+
+    def __init__(self):
+        self.prev = None
+        self.still_since = 0.0
+        self.window = []          # frames seen while still
+        self.armed = True
+        self.reported = None
+
+    @staticmethod
+    def _matches(a, b, tol):
+        return len(a) == len(b) and all(min(math.dist((d["x"], d["y"]), (e["x"], e["y"])) for e in b) < tol for d in a)
+
+    def update(self, dice, blobs, now, S, settle_s):
+        """Returns (state, window) where state is empty / moving / settling / ready / done."""
+        still = blobs == 0 and self.prev is not None and self._matches(dice, self.prev, 0.012 * S)
+        if not still:
+            self.still_since = now
+            self.window = []
+        self.prev = dice
+        if not dice and blobs == 0:
+            self.armed = True
+            self.reported = None
+            return "empty", None
+        if not self.armed and self.reported is not None and not self._matches(dice, self.reported, 0.05 * S):
+            self.armed = True
+        if not still:
+            return "moving", None
+        self.window.append(dice)
+        if not self.armed:
+            return "done", None
+        if now - self.still_since < settle_s or len(self.window) < 3:
+            return "settling", None
+        return "ready", self.window
+
+    def mark_reported(self, dice):
+        self.armed = False
+        self.reported = dice
+
+
+# ---- the vision loop -----------------------------------------------------------
+class DiceCam:
+    def __init__(self, cfg, source, bus):
+        self.cfg = cfg
+        self.src = source
+        self.bus = bus
+        self.reader = FaceReader(os.path.join(DATA, "model.pkl"))
+        self.lock = threading.Lock()
+        self.raw = self.tray = self.mask = None
+        self.dice = []
+        self.background = None
+        self.H = None
+        self.tracker = Tracker()
+        self.status = {"state": "starting", "message": "Starting the camera…", "dice": []}
+        self.throws = 0
+        self.pending = {}         # captured crops waiting for a label
+        bg = os.path.join(DATA, "background.png")
+        if os.path.exists(bg):
+            self.background = cv2.imread(bg)
+        self._set_homography()
+        if self.background is None and self.H is not None and hasattr(source, "empty_tray"):
+            self.background = vision.warp(source.empty_tray(), self.H, self.S)   # --sim only
+
+    # geometry
+    @property
+    def S(self):
+        return int(self.cfg["tray_px"])
+
+    @property
+    def die_px(self):
+        return self.cfg["die_mm"] / self.cfg["tray_mm"] * self.S
+
+    def _set_homography(self):
+        c = self.cfg.get("corners")
+        self.H = vision.homography(c, self.S) if c else None
+        if self.background is not None and self.background.shape[0] != self.S:
+            self.background = None
+
+    def calibrate(self, corners):
+        self.cfg["corners"] = corners
+        save_config(self.cfg)
+        self._set_homography()
+        self.background = None
+
+    def capture_background(self):
+        """Median of a few frames of the empty tray."""
+        frames, last = [], None
+        deadline = time.time() + 5
+        while len(frames) < 7 and time.time() < deadline:
+            with self.lock:
+                f = self.raw
+            if f is not None and f is not last:     # a new frame from the camera loop
+                frames.append(vision.warp(f, self.H, self.S))
+                last = f
+            time.sleep(0.05)
+        if not frames:
+            raise RuntimeError("no pictures from the camera")
+        self.background = np.median(np.stack(frames), axis=0).astype(np.uint8)
+        os.makedirs(DATA, exist_ok=True)
+        cv2.imwrite(os.path.join(DATA, "background.png"), self.background)
+        self.tracker = Tracker()
+
+    # reading one die
+    def read_die(self, tray, d):
+        crop = vision.crop_die(tray, d)
+        d["crop"] = crop
+        if self.reader.ready:
+            d["label"], d["p"] = self.reader.predict(crop)
+        else:
+            d["label"], d["p"] = None, 0.0
+        return d
+
+    def run(self):
+        period = 1.0 / max(1, self.cfg["fps"])
+        last_status = 0
+        while True:
+            t0 = time.time()
+            try:
+                frame = self.src.read()
+            except Exception as e:
+                self._status("error", f"Camera: {e}")
+                time.sleep(1)
+                continue
+            with self.lock:
+                self.raw = frame
+            if self.H is None:
+                self._status("calibrate", "Open /setup and tap the tray's four corners.")
+            elif self.background is None:
+                with self.lock:
+                    self.tray = vision.warp(frame, self.H, self.S)
+                self._status("background", "Empty the tray, then press “Photograph empty tray” in /setup.")
+            else:
+                self.step(frame, t0)
+            if time.time() - last_status > 0.3:
+                self.bus.send("status", self.public_status())
+                last_status = time.time()
+            time.sleep(max(0.0, period - (time.time() - t0)))
+
+    def step(self, frame, now):
+        S = self.S
+        tray = vision.warp(frame, self.H, S)
+        dice, blobs, mask = vision.find_dice(tray, self.background, self.die_px,
+                                             self.cfg["ab_thresh"], self.cfg["l_thresh"])
+        for d in dice:
+            self.read_die(tray, d)
+        with self.lock:
+            self.tray, self.mask, self.dice = tray, mask, dice
+        state, window = self.tracker.update(dice, blobs, now, S, self.cfg["settle_s"])
+        msgs = {"empty": "Tray empty. Throw the dice!",
+                "moving": "Something is moving in the tray…" if blobs else "Dice moving…",
+                "settling": "Dice settling…",
+                "done": "Read. Pick the dice up to throw again."}
+        if state != "ready":
+            self._status(state, msgs[state])
+            return
+        if not self.reader.ready:
+            self._status("train", "Dice found, but the face reader isn't trained yet. See /setup.")
+            return
+        result, problem = self.decide(window)
+        if problem:
+            self._status("unsure", problem)
+            return
+        self.tracker.mark_reported(dice)
+        self.throws += 1
+        result["n"] = self.throws
+        self.bus.send("throw", result)
+        w = result["white"]
+        self._status("done", f"Throw {self.throws}: white {w['face']} at "
+                             f"({w['x']:.2f}, {w['y']:.2f}), {vision.CORNERS[w['turn'] - 1]}, lean {w['lean']:+.1f}°"
+                             + (f", grey {result['grey']['value']}" if result.get("grey") else ""))
+
+    def decide(self, window):
+        """Votes over the still frames, then builds the throw for the page."""
+        last = window[-1]
+        votes = [Counter() for _ in last]
+        for frame in window:
+            for d in frame:
+                i = min(range(len(last)), key=lambda j: math.dist((d["x"], d["y"]), (last[j]["x"], last[j]["y"])))
+                votes[i][d["label"]] += d["p"]
+        read = []
+        for d, v in zip(last, votes):
+            label, _ = v.most_common(1)[0]
+            ps = [e["p"] for f in window for e in f if e["label"] == label
+                  and math.dist((e["x"], e["y"]), (d["x"], d["y"])) < 0.02 * self.S]
+            read.append((d, label, float(np.mean(ps)) if ps else 0.0))
+        whites = [r for r in read if r[1].startswith("white")]
+        greys = [r for r in read if r[1].startswith("grey")]
+        unsure = [f"{lab} ({p:.0%})" for _, lab, p in read if p < self.cfg["min_conf"]]
+        if unsure:
+            return None, "Not sure about " + ", ".join(unsure) + ". Add more training photos of that face."
+        if len(whites) != 1:
+            return None, f"Expected one white die, see {len(whites)}."
+        if self.cfg["require_grey"] and len(greys) != 1:
+            return None, f"Expected one grey die, see {len(greys)}."
+        d, label, p = whites[0]
+        face = int(label.split("-")[1])
+        if self.cfg["white_turn"] == "bands":
+            k, score, margin = vision.band_turn(d["crop"], face)
+            if margin < 0.03:
+                return None, "Can't tell which corner the white die's bands start from (glare?)."
+        else:
+            k = random.randrange(4)
+        lean = float(np.median([e["lean"] for f in window for e in f
+                                if math.dist((e["x"], e["y"]), (d["x"], d["y"])) < 0.02 * self.S]))
+        S = self.S
+        out = {"white": {"face": face, "turn": k + 1, "lean": lean, "angle": k * 90 + lean,
+                         "x": d["x"] / S, "y": d["y"] / S, "conf": p}}
+        if greys:
+            g, glabel, gp = greys[0]
+            out["grey"] = {"value": int(glabel.split("-")[1]), "x": g["x"] / S, "y": g["y"] / S,
+                           "angle": g["lean"], "conf": gp}
+        return out, None
+
+    def _status(self, state, message):
+        self.status = {"state": state, "message": message}
+
+    def public_status(self):
+        S = self.S
+        with self.lock:
+            dice = [{"x": d["x"] / S, "y": d["y"] / S, "lean": d["lean"], "label": d.get("label"),
+                     "p": d.get("p", 0)} for d in self.dice]
+        return {**self.status, "dice": dice, "throws": self.throws,
+                "trained": self.reader.info if self.reader.ready else None}
+
+    # pictures for the setup page
+    def jpeg(self, view):
+        with self.lock:
+            raw, tray, mask, dice = self.raw, self.tray, self.mask, list(self.dice)
+        if view == "raw" and raw is not None:
+            img = raw.copy()
+            c = self.cfg.get("corners")
+            if c:
+                pts = np.int32(c)
+                cv2.polylines(img, [pts], True, (46, 87, 228), 2)
+                for i, p in enumerate(pts):
+                    cv2.putText(img, "TL TR BR BL".split()[i], tuple(int(v) for v in p + [6, -6]),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (46, 87, 228), 2)
+        elif view == "mask" and mask is not None:
+            img = mask
+        elif tray is not None:
+            img = tray.copy()
+            S = self.S
+            for i in range(1, 6):
+                p = int(i * S / 6)
+                cv2.line(img, (p, 0), (p, S), (255, 255, 255), 1)
+                cv2.line(img, (0, p), (S, p), (255, 255, 255), 1)
+            for d in dice:
+                box = cv2.boxPoints(((d["x"], d["y"]), (d["side"], d["side"]), d["lean"]))
+                cv2.polylines(img, [np.int32(box)], True, (46, 87, 228), 2)
+                if d.get("label"):
+                    cv2.putText(img, f"{d['label']} {d['p']:.0%}", (int(d["x"] - d["side"] / 2), int(d["y"] - d["side"] * 0.65)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
+        else:
+            img = np.full((240, 320, 3), 40, np.uint8)
+        return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
+
+    # training helpers
+    def capture_for_labels(self):
+        with self.lock:
+            dice = list(self.dice)
+        items = []
+        self.pending = {}
+        for d in dice:
+            i = uuid.uuid4().hex[:10]
+            self.pending[i] = d["crop"]
+            big = cv2.resize(d["crop"], (128, 128), interpolation=cv2.INTER_NEAREST)
+            b64 = base64.b64encode(cv2.imencode(".png", big)[1]).decode()
+            items.append({"id": i, "img": "data:image/png;base64," + b64, "guess": d.get("label"), "p": d.get("p", 0)})
+        return items
+
+    def save_labels(self, items):
+        n = 0
+        for it in items:
+            crop, lab = self.pending.get(it["id"]), it.get("label")
+            if crop is None or lab not in LABELS:
+                continue
+            d = os.path.join(SAMPLES, lab)
+            os.makedirs(d, exist_ok=True)
+            cv2.imwrite(os.path.join(d, f"{time.strftime('%Y%m%d-%H%M%S')}-{it['id']}.png"), crop)
+            n += 1
+        self.pending = {}
+        return n
+
+    def sample_counts(self):
+        return {lab: len([f for f in os.listdir(os.path.join(SAMPLES, lab)) if f.endswith(".png")])
+                if os.path.isdir(os.path.join(SAMPLES, lab)) else 0 for lab in LABELS}
+
+
+# ---- printable band stickers for the white die -----------------------------------
+def stickers_svg(cfg, ratio=0.5):
+    """Two sets of the six band faces at sticker size (80% of the die face),
+    the same drawing as the grid page's white die. Print at 100%."""
+    s = cfg["die_mm"] * 0.8
+    gap, cols = 6.0, 6
+    W = max(cols * (s + gap) + gap, 130.0)   # room for the heading
+    Hh = 2 * (s + gap + 5) + gap + 12
+    parts = []
+    D, P = s / math.sqrt(2), s * math.sqrt(2) / 6
+    Wb = P * ratio
+    for row in range(2):
+        for v in range(1, 7):
+            x = gap + (v - 1) * (s + gap)
+            y = gap + 12 + row * (s + gap + 5)
+            cx, cy = x + s / 2, y + s / 2
+            rects = "".join(f'<rect x="{-s:.3f}" y="{D - i * P - Wb:.3f}" width="{2 * s:.3f}" height="{Wb:.3f}"/>'
+                            for i in range(v))
+            parts.append(
+                f'<clipPath id="c{row}{v}"><rect x="{x:.3f}" y="{y:.3f}" width="{s:.3f}" height="{s:.3f}"/></clipPath>'
+                f'<rect x="{x:.3f}" y="{y:.3f}" width="{s:.3f}" height="{s:.3f}" fill="#fff"/>'
+                f'<g clip-path="url(#c{row}{v})"><g transform="translate({cx:.3f} {cy:.3f}) rotate(45)" fill="#000">{rects}</g></g>'
+                f'<rect x="{x:.3f}" y="{y:.3f}" width="{s:.3f}" height="{s:.3f}" fill="none" stroke="#bbb" stroke-width="0.1"/>'
+                f'<text x="{cx:.3f}" y="{y + s + 3.2:.3f}" font-size="2.6" text-anchor="middle" fill="#777" font-family="sans-serif">{v}</text>')
+    head = (f'<text x="{gap}" y="7" font-size="3.2" font-family="sans-serif" fill="#333">White die band stickers · '
+            f'{s:.1f} mm · print at 100% · stick one per face, any way round</text>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W:.1f}mm" height="{Hh:.1f}mm" '
+            f'viewBox="0 0 {W:.2f} {Hh:.2f}">{head}{"".join(parts)}</svg>')
+
+
+# ---- HTTP -----------------------------------------------------------------------
+def make_handler(app, bus):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, ctype):
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass                      # the page went away mid-picture
+
+        def _json(self, obj, code=200):
+            self._send(code, json.dumps(obj).encode(), "application/json")
+
+        def _body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(n) or b"{}")
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            if u.path in ("/", "/index.html"):
+                return self._file("index.html")
+            if u.path in ("/setup", "/setup.html"):
+                return self._file("setup.html")
+            if u.path == "/frame.jpg":
+                view = parse_qs(u.query).get("view", ["tray"])[0]
+                return self._send(200, app.jpeg(view), "image/jpeg")
+            if u.path == "/stickers.svg":
+                return self._send(200, stickers_svg(app.cfg).encode(), "image/svg+xml")
+            if u.path == "/api/state":
+                return self._json({"status": app.public_status(), "config": app.cfg,
+                                   "counts": app.sample_counts(), "labels": LABELS})
+            if u.path == "/events":
+                return self._events()
+            if u.path == "/favicon.ico":
+                return self._send(204, b"", "image/x-icon")
+            if u.path == "/p5.min.js":
+                with open(os.path.join(STATIC, "p5.min.js"), "rb") as f:
+                    return self._send(200, f.read(), "application/javascript")
+            self._send(404, b"not found", "text/plain")
+
+        def _file(self, name):
+            with open(os.path.join(STATIC, name), "rb") as f:
+                self._send(200, f.read(), "text/html; charset=utf-8")
+
+        def _events(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            q = bus.add()
+            try:
+                self.wfile.write(f"event: status\ndata: {json.dumps(app.public_status())}\n\n".encode())
+                self.wfile.flush()
+                while True:
+                    try:
+                        msg = q.get(timeout=15)
+                    except queue.Empty:
+                        msg = b": keep-alive\n\n"
+                    self.wfile.write(msg)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                bus.remove(q)
+
+        def do_POST(self):
+            u = urlparse(self.path)
+            try:
+                b = self._body()
+                if u.path == "/api/calibrate":
+                    c = b["corners"]
+                    assert len(c) == 4
+                    app.calibrate([[float(x), float(y)] for x, y in c])
+                    return self._json({"ok": True})
+                if u.path == "/api/background":
+                    if app.H is None:
+                        return self._json({"ok": False, "error": "Tap the corners first."})
+                    app.capture_background()
+                    return self._json({"ok": True})
+                if u.path == "/api/capture":
+                    return self._json({"items": app.capture_for_labels()})
+                if u.path == "/api/label":
+                    return self._json({"saved": app.save_labels(b.get("items", [])), "counts": app.sample_counts()})
+                if u.path == "/api/train":
+                    return self._json(app.reader.train(SAMPLES))
+                if u.path == "/api/relock":
+                    app.src.lock()
+                    return self._json({"ok": True})
+                if u.path == "/api/config":
+                    for k, v in b.items():
+                        if k in DEFAULTS and k not in ("corners",):
+                            app.cfg[k] = type(DEFAULTS[k])(v) if DEFAULTS[k] is not None else v
+                    save_config(app.cfg)
+                    app._set_homography()
+                    return self._json({"ok": True, "config": app.cfg})
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)}, 400)
+            self._send(404, b"not found", "text/plain")
+
+    return H
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--host", default="0.0.0.0", help="0.0.0.0 lets a phone on your Wi-Fi open /setup too")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--sim", action="store_true", help="fake camera photos")
+    g.add_argument("--usb", type=int, metavar="N", help="USB webcam number")
+    a = ap.parse_args()
+
+    cfg = load_config()
+    if a.sim:
+        src = SimSource(cfg)
+    elif a.usb is not None:
+        src = UsbCamera(cfg, a.usb)
+    else:
+        src = PiCamera(cfg)
+    bus = Broadcaster()
+    app = DiceCam(cfg, src, bus)
+    threading.Thread(target=app.run, daemon=True).start()
+    srv = ThreadingHTTPServer((a.host, a.port), make_handler(app, bus))
+    srv.daemon_threads = True
+    print(f"Dice camera on http://localhost:{a.port}/  (setup: /setup)")
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
