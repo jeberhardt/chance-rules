@@ -1,8 +1,8 @@
-"""The face reader: a small machine-learning classifier trained on your dice.
+"""The face reader: a small machine-learning classifier trained on your die.
 
 Each squared-up die crop becomes a feature vector (HOG shape features plus a
-few colour numbers, so the white and grey dice are told apart), and a support
-vector machine learns the labels you gave it: white-1 … white-6, grey-1 … grey-6.
+few colour numbers), and a support vector machine learns the labels you gave
+it: white-1 … white-6.
 Every photo is also used turned and mirrored 8 ways, so the reader doesn't care
 how the die lies. It trains in seconds on the Pi 5 and needs no internet.
 """
@@ -23,7 +23,7 @@ from vision import CROP
 # newer scikit-learn warns about probability=True; it still works
 warnings.filterwarnings("ignore", category=FutureWarning, module="sklearn")
 
-LABELS = [f"white-{v}" for v in range(1, 7)] + [f"grey-{v}" for v in range(1, 7)]
+LABELS = [f"white-{v}" for v in range(1, 7)]
 _HOG = cv2.HOGDescriptor((CROP, CROP), (16, 16), (8, 8), (8, 8), 9)
 
 

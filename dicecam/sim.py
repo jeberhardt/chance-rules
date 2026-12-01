@@ -1,11 +1,10 @@
 """Fake camera photos of the tray, for testing without a Pi camera.
 
 `python3 server.py --sim` uses this in place of the camera. Each "throw" puts a
-white die with a band sticker and a grey pip die at random spots and angles,
+white die with a band sticker at a random spot and angle,
 with the camera looking down at a slight slant, a lamp-like gradient, soft
 shadows and sensor noise.
 """
-import math
 import random
 import time
 
@@ -15,32 +14,24 @@ import numpy as np
 from vision import band_face
 
 FELT = (58, 67, 34)          # BGR, the tray page's #22433A
-PIPS = {1: [(0, 0)], 2: [(-1, -1), (1, 1)], 3: [(-1, -1), (0, 0), (1, 1)],
-        4: [(-1, -1), (1, -1), (-1, 1), (1, 1)], 5: [(-1, -1), (1, -1), (0, 0), (-1, 1), (1, 1)],
-        6: [(-1, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (1, 1)]}
 
 
-def die_patch(kind, face, turn, px):
-    """Top view of a die, axis-aligned, px x px BGR plus alpha."""
+def die_patch(face, turn, px):
+    """Top view of the white band die, axis-aligned, px x px BGR plus alpha."""
     img = np.zeros((px, px, 3), np.uint8)
     a = np.zeros((px, px), np.uint8)
     r = int(px * 0.18)
-    body = (238, 240, 242) if kind == "white" else (153, 143, 138)
+    body = (238, 240, 242)
     cv2.rectangle(a, (r, 0), (px - 1 - r, px - 1), 255, -1)
     cv2.rectangle(a, (0, r), (px - 1, px - 1 - r), 255, -1)
     for cx, cy in [(r, r), (px - 1 - r, r), (r, px - 1 - r), (px - 1 - r, px - 1 - r)]:
         cv2.circle(a, (cx, cy), r, 255, -1)
     img[:] = body
-    if kind == "white":
-        s = int(px * 0.8)
-        f = band_face(face, s)
-        f = np.ascontiguousarray(np.rot90(f, -turn))           # turn quarter steps clockwise
-        o = (px - s) // 2 + random.randint(-2, 2)
-        img[o:o + s, o:o + s] = cv2.cvtColor(f, cv2.COLOR_GRAY2BGR)
-    else:
-        for x, y in PIPS[face]:
-            cv2.circle(img, (int(px / 2 + x * px * 0.27), int(px / 2 + y * px * 0.27)),
-                       int(px * 0.09), (250, 250, 250), -1, cv2.LINE_AA)
+    s = int(px * 0.8)
+    f = band_face(face, s)
+    f = np.ascontiguousarray(np.rot90(f, -turn))               # turn quarter steps clockwise
+    o = (px - s) // 2 + random.randint(-2, 2)
+    img[o:o + s, o:o + s] = cv2.cvtColor(f, cv2.COLOR_GRAY2BGR)
     return img, a
 
 
@@ -64,14 +55,9 @@ class SimCamera:
 
     def throw(self):
         T, p = self.T, self.die_px
-        while True:
-            pos = [(random.uniform(p, T - p), random.uniform(p, T - p)) for _ in range(2)]
-            if math.dist(*pos) > p * 1.8:
-                break
-        self.truth = []
-        for (x, y), kind in zip(pos, ("white", "grey")):
-            self.truth.append({"kind": kind, "face": random.randint(1, 6), "turn": random.randint(0, 3),
-                               "lean": random.uniform(-44, 44), "x": x, "y": y})
+        self.truth = [{"face": random.randint(1, 6), "turn": random.randint(0, 3),
+                       "lean": random.uniform(-44, 44),
+                       "x": random.uniform(p, T - p), "y": random.uniform(p, T - p)}]
 
     def tray_image(self, with_dice=True):
         T, p = self.T, self.die_px
@@ -79,7 +65,7 @@ class SimCamera:
         if not with_dice:
             return img
         for d in self.truth:
-            body, alpha = die_patch(d["kind"], d["face"], d["turn"], p)
+            body, alpha = die_patch(d["face"], d["turn"], p)
             big = int(p * 1.6)
             canvas = np.zeros((big, big, 3), np.uint8)
             am = np.zeros((big, big), np.uint8)

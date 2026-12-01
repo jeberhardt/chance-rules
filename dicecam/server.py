@@ -3,10 +3,10 @@
 
 A Pi camera looks straight down at the real dice tray. This program:
   1. warps the camera picture so the tray fills a square (tap its corners once),
-  2. finds the dice against a photo of the empty tray,
-  3. waits until they have stopped moving,
-  4. reads each die with a classifier trained on your own dice, and the white
-     die's band corner and lean from its picture,
+  2. finds the die against a photo of the empty tray,
+  3. waits until it has stopped moving,
+  4. reads its face with a classifier trained on your own die, and its band
+     corner and lean from its picture,
   5. tells the grid page, which changes that one cell.
 
 It also serves the pages:  http://localhost:8000/        the grid (kiosk)
@@ -45,13 +45,12 @@ DEFAULTS = {
     "corners": None,        # tray's inner corners in the camera picture: TL, TR, BR, BL
     "tray_px": 600,         # side of the squared-up tray image the vision works on
     "tray_mm": 127.3,       # inner side of the real tray (6 cells of 21.2 mm)
-    "die_mm": 16,           # side of the real dice
+    "die_mm": 16,           # side of the real die
     "ab_thresh": 18,        # colour change that counts as "die", 0-255 Lab units
     "l_thresh": 35,         # brightening that counts as "die"
-    "settle_s": 0.8,        # dice must stay still this long before they're read
+    "settle_s": 0.8,        # the die must stay still this long before it's read
     "min_conf": 0.6,        # classifier confidence needed to accept a reading
     "white_turn": "bands",  # "bands": read the corner from the band sticker; "random"
-    "require_grey": True,   # wait for the grey die too
     "lock_exposure": True,
     "camera_size": [1280, 960],
     "fps": 8,
@@ -170,9 +169,9 @@ class Broadcaster:
 
 # ---- deciding when a throw has landed -------------------------------------------
 class Tracker:
-    """A throw is read once the dice have held still for settle_s. After that
-    nothing is sent again until the tray clearly changes (dice picked up, moved
-    or emptied), so leaving dice on the table doesn't repeat the throw."""
+    """A throw is read once the die has held still for settle_s. After that
+    nothing is sent again until the tray clearly changes (die picked up, moved
+    or taken out), so leaving the die on the table doesn't repeat the throw."""
 
     def __init__(self):
         self.prev = None
@@ -320,15 +319,15 @@ class DiceCam:
         with self.lock:
             self.tray, self.mask, self.dice = tray, mask, dice
         state, window = self.tracker.update(dice, blobs, now, S, self.cfg["settle_s"])
-        msgs = {"empty": "Tray empty. Throw the dice!",
-                "moving": "Something is moving in the tray…" if blobs else "Dice moving…",
-                "settling": "Dice settling…",
-                "done": "Read. Pick the dice up to throw again."}
+        msgs = {"empty": "Tray empty. Throw the die!",
+                "moving": "Something is moving in the tray…" if blobs else "Die moving…",
+                "settling": "Die settling…",
+                "done": "Read. Pick the die up to throw again."}
         if state != "ready":
             self._status(state, msgs[state])
             return
         if not self.reader.ready:
-            self._status("train", "Dice found, but the face reader isn't trained yet. See /setup.")
+            self._status("train", "Die found, but the face reader isn't trained yet. See /setup.")
             return
         result, problem = self.decide(window)
         if problem:
@@ -340,50 +339,34 @@ class DiceCam:
         self.bus.send("throw", result)
         w = result["white"]
         self._status("done", f"Throw {self.throws}: white {w['face']} at "
-                             f"({w['x']:.2f}, {w['y']:.2f}), {vision.CORNERS[w['turn'] - 1]}, lean {w['lean']:+.1f}°"
-                             + (f", grey {result['grey']['value']}" if result.get("grey") else ""))
+                             f"({w['x']:.2f}, {w['y']:.2f}), {vision.CORNERS[w['turn'] - 1]}, lean {w['lean']:+.1f}°")
 
     def decide(self, window):
         """Votes over the still frames, then builds the throw for the page."""
         last = window[-1]
-        votes = [Counter() for _ in last]
+        if len(last) != 1:
+            return None, f"Expected one die, see {len(last)}."
+        d = last[0]
+        votes = Counter()
         for frame in window:
-            for d in frame:
-                i = min(range(len(last)), key=lambda j: math.dist((d["x"], d["y"]), (last[j]["x"], last[j]["y"])))
-                votes[i][d["label"]] += d["p"]
-        read = []
-        for d, v in zip(last, votes):
-            label, _ = v.most_common(1)[0]
-            ps = [e["p"] for f in window for e in f if e["label"] == label
-                  and math.dist((e["x"], e["y"]), (d["x"], d["y"])) < 0.02 * self.S]
-            read.append((d, label, float(np.mean(ps)) if ps else 0.0))
-        whites = [r for r in read if r[1].startswith("white")]
-        greys = [r for r in read if r[1].startswith("grey")]
-        unsure = [f"{lab} ({p:.0%})" for _, lab, p in read if p < self.cfg["min_conf"]]
-        if unsure:
-            return None, "Not sure about " + ", ".join(unsure) + ". Add more training photos of that face."
-        if len(whites) != 1:
-            return None, f"Expected one white die, see {len(whites)}."
-        if self.cfg["require_grey"] and len(greys) != 1:
-            return None, f"Expected one grey die, see {len(greys)}."
-        d, label, p = whites[0]
+            for e in frame:
+                votes[e["label"]] += e["p"]
+        label, _ = votes.most_common(1)[0]
+        ps = [e["p"] for f in window for e in f if e["label"] == label]
+        p = float(np.mean(ps)) if ps else 0.0
+        if p < self.cfg["min_conf"]:
+            return None, f"Not sure about {label} ({p:.0%}). Add more training photos of that face."
         face = int(label.split("-")[1])
         if self.cfg["white_turn"] == "bands":
             k, score, margin = vision.band_turn(d["crop"], face)
             if margin < 0.03:
-                return None, "Can't tell which corner the white die's bands start from (glare?)."
+                return None, "Can't tell which corner the die's bands start from (glare?)."
         else:
             k = random.randrange(4)
-        lean = float(np.median([e["lean"] for f in window for e in f
-                                if math.dist((e["x"], e["y"]), (d["x"], d["y"])) < 0.02 * self.S]))
+        lean = float(np.median([e["lean"] for f in window for e in f]))
         S = self.S
-        out = {"white": {"face": face, "turn": k + 1, "lean": lean, "angle": k * 90 + lean,
-                         "x": d["x"] / S, "y": d["y"] / S, "conf": p}}
-        if greys:
-            g, glabel, gp = greys[0]
-            out["grey"] = {"value": int(glabel.split("-")[1]), "x": g["x"] / S, "y": g["y"] / S,
-                           "angle": g["lean"], "conf": gp}
-        return out, None
+        return {"white": {"face": face, "turn": k + 1, "lean": lean, "angle": k * 90 + lean,
+                          "x": d["x"] / S, "y": d["y"] / S, "conf": p}}, None
 
     def _status(self, state, message):
         self.status = {"state": state, "message": message}
@@ -460,10 +443,10 @@ class DiceCam:
                 if os.path.isdir(os.path.join(SAMPLES, lab)) else 0 for lab in LABELS}
 
 
-# ---- printable band stickers for the white die -----------------------------------
+# ---- printable band stickers for the die -----------------------------------------
 def stickers_svg(cfg, ratio=0.5):
     """Two sets of the six band faces at sticker size (80% of the die face),
-    the same drawing as the grid page's white die. Print at 100%."""
+    the same drawing as the grid page's die. Print at 100%."""
     s = cfg["die_mm"] * 0.8
     gap, cols = 6.0, 6
     W = max(cols * (s + gap) + gap, 130.0)   # room for the heading
@@ -484,7 +467,7 @@ def stickers_svg(cfg, ratio=0.5):
                 f'<g clip-path="url(#c{row}{v})"><g transform="translate({cx:.3f} {cy:.3f}) rotate(45)" fill="#000">{rects}</g></g>'
                 f'<rect x="{x:.3f}" y="{y:.3f}" width="{s:.3f}" height="{s:.3f}" fill="none" stroke="#bbb" stroke-width="0.1"/>'
                 f'<text x="{cx:.3f}" y="{y + s + 3.2:.3f}" font-size="2.6" text-anchor="middle" fill="#777" font-family="sans-serif">{v}</text>')
-    head = (f'<text x="{gap}" y="7" font-size="3.2" font-family="sans-serif" fill="#333">White die band stickers · '
+    head = (f'<text x="{gap}" y="7" font-size="3.2" font-family="sans-serif" fill="#333">Die band stickers · '
             f'{s:.1f} mm · print at 100% · stick one per face, any way round</text>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W:.1f}mm" height="{Hh:.1f}mm" '
             f'viewBox="0 0 {W:.2f} {Hh:.2f}">{head}{"".join(parts)}</svg>')

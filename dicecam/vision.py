@@ -34,8 +34,8 @@ def die_mask(tray, background, ab_thresh, l_thresh):
 
     Shadows only make the felt darker and keep its colour, so they are ignored:
     a pixel counts if its *colour* (Lab a, b) moved away from the empty tray's,
-    or if it got clearly *brighter*. White and grey dice on coloured felt pass
-    the first test; dice brighter than the felt pass the second.
+    or if it got clearly *brighter*. A white die on coloured felt passes
+    the first test; a die brighter than the felt passes the second.
     """
     a = cv2.cvtColor(cv2.GaussianBlur(tray, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(np.int16)
     b = cv2.cvtColor(cv2.GaussianBlur(background, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(np.int16)

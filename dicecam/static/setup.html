@@ -51,7 +51,7 @@ ol { margin: 0; padding-left: 20px; line-height: 1.6; }
   <div class="panel">
     <div class="row">
       <label>View <select id="view">
-        <option value="raw">Camera</option><option value="tray" selected>Tray (squared up)</option><option value="mask">What counts as dice</option>
+        <option value="raw">Camera</option><option value="tray" selected>Tray (squared up)</option><option value="mask">What counts as the die</option>
       </select></label>
       <label><input type="checkbox" id="live" checked> Live</label>
     </div>
@@ -70,7 +70,7 @@ ol { margin: 0; padding-left: 20px; line-height: 1.6; }
 
   <h2>2 · Photograph the empty tray</h2>
   <div class="panel">
-    <p>Take the dice out and keep hands and shadows away, then press the button. Dice are found by comparing with this photo, so redo it if the light or the camera moves.</p>
+    <p>Take the die out and keep hands and shadows away, then press the button. The die is found by comparing with this photo, so redo it if the light or the camera moves.</p>
     <div class="row">
       <button id="bg">Photograph empty tray</button>
       <button class="ghost" id="relock">Re-measure exposure</button>
@@ -78,16 +78,16 @@ ol { margin: 0; padding-left: 20px; line-height: 1.6; }
     </div>
   </div>
 
-  <h2>3 · Teach it your dice</h2>
+  <h2>3 · Teach it your die</h2>
   <div class="panel">
     <ol>
-      <li>Throw both dice into the tray and let them stop.</li>
-      <li>Press <b>Capture dice</b>, check each label (it guesses once it has been trained), and press <b>Save labels</b>.</li>
-      <li>Repeat. Aim for about 15 photos of every face of each die, in different spots and angles. Then press <b>Train</b>.</li>
+      <li>Throw the die into the tray and let it stop.</li>
+      <li>Press <b>Capture die</b>, check the label (it guesses once it has been trained), and press <b>Save label</b>.</li>
+      <li>Repeat. Aim for about 15 photos of every face, in different spots and angles. Then press <b>Train</b>.</li>
     </ol>
     <div class="row">
-      <button id="capture">Capture dice</button>
-      <button class="ghost" id="save" disabled>Save labels</button>
+      <button id="capture">Capture die</button>
+      <button class="ghost" id="save" disabled>Save label</button>
       <button class="ghost" id="train">Train</button>
       <span class="mono" id="train-out"></span>
     </div>
@@ -106,17 +106,16 @@ ol { margin: 0; padding-left: 20px; line-height: 1.6; }
     <div class="row">
       <label>Colour change <input type="number" step="1" data-k="ab_thresh"></label>
       <label>Brightening <input type="number" step="1" data-k="l_thresh"></label>
-      <label>White die corner <select data-k="white_turn"><option value="bands">read from band sticker</option><option value="random">random (plain pip die)</option></select></label>
-      <label><input type="checkbox" data-k="require_grey"> Wait for the grey die</label>
+      <label>Die corner <select data-k="white_turn"><option value="bands">read from band sticker</option><option value="random">random (plain pip die)</option></select></label>
       <button class="ghost" id="save-cfg">Save settings</button>
       <span class="mono" id="cfg-out"></span>
     </div>
-    <p class="mono">If shadows or the felt show up in “What counts as dice”, raise Colour change and Brightening. If parts of the dice are missing, lower them.</p>
+    <p class="mono">If shadows or the felt show up in “What counts as the die”, raise Colour change and Brightening. If parts of the die are missing, lower them.</p>
   </div>
 
-  <h2>5 · Band stickers for the white die</h2>
+  <h2>5 · Band stickers for the die</h2>
   <div class="panel">
-    <p>The camera reads the white die's corner and lean from band stickers like the ones on screen. <a href="/stickers.svg" target="_blank">Open the sticker sheet</a>, print it at 100% on sticker paper, cut out one set of six and stick one on each face, any way round. Without stickers, set “White die corner” to random.</p>
+    <p>The camera reads the die's corner and lean from band stickers like the ones on screen. <a href="/stickers.svg" target="_blank">Open the sticker sheet</a>, print it at 100% on sticker paper, cut out one set of six and stick one on each face, any way round. Without stickers, set “Die corner” to random.</p>
   </div>
 </div>
 
@@ -179,7 +178,7 @@ img.addEventListener('click', async e => {
 $('bg').onclick = async () => {
   $('bg').disabled = true; $('bg-out').textContent = 'Photographing…';
   const r = await post('/api/background');
-  $('bg-out').textContent = r.ok ? 'Done. Throw the dice to try it.' : ('Error: ' + r.error);
+  $('bg-out').textContent = r.ok ? 'Done. Throw the die to try it.' : ('Error: ' + r.error);
   $('bg').disabled = false;
 };
 $('relock').onclick = async () => {
@@ -193,7 +192,7 @@ let captured = [];
 $('capture').onclick = async () => {
   const r = await post('/api/capture');
   captured = r.items;
-  $('items').innerHTML = captured.length ? '' : '<p class="mono">No dice found. Check the “What counts as dice” view.</p>';
+  $('items').innerHTML = captured.length ? '' : '<p class="mono">No die found. Check the “What counts as the die” view.</p>';
   for (const it of captured) {
     const d = document.createElement('div'); d.className = 'item';
     const opts = ['<option value="skip">skip</option>'].concat(LABELS.map(l => `<option ${l === it.guess ? 'selected' : ''}>${l}</option>`));
@@ -221,7 +220,7 @@ $('train').onclick = async () => {
 function showCounts(c) {
   const cell = n => `<td class="${n < 10 ? 'low' : ''}">${n}</td>`;
   $('counts').innerHTML = '<tr><th></th>' + [1,2,3,4,5,6].map(v => `<th>${v}</th>`).join('') + '</tr>' +
-    ['white', 'grey'].map(k => `<tr><th>${k}</th>` + [1,2,3,4,5,6].map(v => cell(c[`${k}-${v}`] || 0)).join('') + '</tr>').join('');
+    '<tr><th>photos</th>' + [1,2,3,4,5,6].map(v => cell(c[`white-${v}`] || 0)).join('') + '</tr>';
 }
 
 // ---- settings ----
