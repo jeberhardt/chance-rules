@@ -221,6 +221,7 @@ class DiceCam:
         self.lock = threading.Lock()
         self.raw = self.tray = self.mask = None
         self.dice = []
+        self.rejects = []
         self.background = None
         self.H = None
         self.tracker = Tracker()
@@ -312,15 +313,15 @@ class DiceCam:
     def step(self, frame, now):
         S = self.S
         tray = vision.warp(frame, self.H, S)
-        dice, blobs, mask = vision.find_dice(tray, self.background, self.die_px,
-                                             self.cfg["ab_thresh"], self.cfg["l_thresh"])
+        dice, rejects, mask = vision.find_dice(tray, self.background, self.die_px,
+                                               self.cfg["ab_thresh"], self.cfg["l_thresh"])
         for d in dice:
             self.read_die(tray, d)
         with self.lock:
-            self.tray, self.mask, self.dice = tray, mask, dice
-        state, window = self.tracker.update(dice, blobs, now, S, self.cfg["settle_s"])
+            self.tray, self.mask, self.dice, self.rejects = tray, mask, dice, rejects
+        state, window = self.tracker.update(dice, len(rejects), now, S, self.cfg["settle_s"])
         msgs = {"empty": "Tray empty. Throw the die!",
-                "moving": "Something is moving in the tray…" if blobs else "Die moving…",
+                "moving": vision.explain(rejects, self.die_px) if rejects else "Die moving…",
                 "settling": "Die settling…",
                 "done": "Read. Pick the die up to throw again."}
         if state != "ready":
@@ -382,7 +383,7 @@ class DiceCam:
     # pictures for the setup page
     def jpeg(self, view):
         with self.lock:
-            raw, tray, mask, dice = self.raw, self.tray, self.mask, list(self.dice)
+            raw, tray, mask, dice, rejects = self.raw, self.tray, self.mask, list(self.dice), list(self.rejects)
         if view == "raw" and raw is not None:
             img = raw.copy()
             c = self.cfg.get("corners")
@@ -401,6 +402,10 @@ class DiceCam:
                 p = int(i * S / 6)
                 cv2.line(img, (p, 0), (p, S), (255, 255, 255), 1)
                 cv2.line(img, (0, p), (S, p), (255, 255, 255), 1)
+            for r in rejects:          # shapes that aren't taken for a die, and why
+                cv2.polylines(img, [np.int32(r["box"])], True, (0, 165, 255), 2)
+                cv2.putText(img, r["why"], (int(r["x"]) - 30, int(r["y"])), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.45, (0, 165, 255), 2)
             for d in dice:
                 box = cv2.boxPoints(((d["x"], d["y"]), (d["side"], d["side"]), d["lean"]))
                 cv2.polylines(img, [np.int32(box)], True, (46, 87, 228), 2)
@@ -412,6 +417,19 @@ class DiceCam:
         return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
 
     # training helpers
+    def why_no_die(self):
+        """Why the last picture has no die in it, for the setup page."""
+        if self.H is None:
+            return "Tap the tray's corners first (step 1)."
+        if self.background is None:
+            return "Photograph the empty tray first (step 2). Dice are only looked for after that."
+        with self.lock:
+            rejects = list(self.rejects)
+        if rejects:
+            return vision.explain(rejects, self.die_px)
+        return ("Nothing in the tray differs enough from the empty-tray photo. Lower Colour change and "
+                "Brightening, or photograph the empty tray again if the light has changed.")
+
     def capture_for_labels(self):
         with self.lock:
             dice = list(self.dice)
@@ -560,7 +578,8 @@ def make_handler(app, bus):
                     app.capture_background()
                     return self._json({"ok": True})
                 if u.path == "/api/capture":
-                    return self._json({"items": app.capture_for_labels()})
+                    items = app.capture_for_labels()
+                    return self._json({"items": items, "why": None if items else app.why_no_die()})
                 if u.path == "/api/label":
                     return self._json({"saved": app.save_labels(b.get("items", [])), "counts": app.sample_counts()})
                 if u.path == "/api/train":

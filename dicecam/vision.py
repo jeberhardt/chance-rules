@@ -56,12 +56,13 @@ def lean_angle(box):
 
 
 def find_dice(tray, background, die_px, ab_thresh=18, l_thresh=35):
-    """Returns (dice, blobs, mask). dice: [{x, y, side, lean}] in tray px.
-    blobs counts things that changed but aren't die-shaped (a hand, two
-    dice touching), so the caller knows the tray isn't settled."""
+    """Returns (dice, rejects, mask). dice: [{x, y, side, lean}] in tray px.
+    rejects are things that changed but aren't die-shaped (a hand, a shadow
+    joined to the die, a die only partly seen), each with the reason, so the
+    caller knows the tray isn't settled and can say why."""
     mask = die_mask(tray, background, ab_thresh, l_thresh)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    dice, blobs = [], 0
+    dice, rejects = [], []
     min_area = (0.35 * die_px) ** 2
     for c in contours:
         area = cv2.contourArea(c)
@@ -70,15 +71,41 @@ def find_dice(tray, background, die_px, ab_thresh=18, l_thresh=35):
         rect = cv2.minAreaRect(c)
         (cx, cy), (w, h), _ = rect
         side = (w + h) / 2
-        square = max(w, h) / max(1.0, min(w, h)) < 1.3
-        solid = area / max(1.0, w * h) > 0.78
-        sized = 0.7 * die_px <= side <= 1.35 * die_px
-        if not (square and solid and sized):
-            blobs += 1
+        aspect = max(w, h) / max(1.0, min(w, h))
+        fill = area / max(1.0, w * h)
+        size = side / die_px
+        if size < 0.7:
+            why = "too small"
+        elif size > 1.35:
+            why = "too big"
+        elif aspect >= 1.3:
+            why = "not square"
+        elif fill <= 0.78:
+            why = "not solid"
+        else:
+            dice.append({"x": float(cx), "y": float(cy), "side": float(side),
+                         "lean": lean_angle(cv2.boxPoints(rect))})
             continue
-        dice.append({"x": float(cx), "y": float(cy), "side": float(side),
-                     "lean": lean_angle(cv2.boxPoints(rect))})
-    return dice, blobs, mask
+        rejects.append({"x": float(cx), "y": float(cy), "box": cv2.boxPoints(rect).tolist(),
+                        "why": why, "size": size, "aspect": aspect, "fill": fill})
+    return dice, rejects, mask
+
+
+def explain(rejects, die_px):
+    """One sentence on why the first not-a-die shape was turned down."""
+    r = rejects[0]
+    n = f" ({len(rejects)} shapes)" if len(rejects) > 1 else ""
+    if r["why"] == "too small":
+        return (f"Found a shape {r['size']:.1f}× the expected die size{n}. If it's the die, only part of it "
+                "counts as die: lower Colour change and Brightening, or check Die side and Tray inner side, mm.")
+    if r["why"] == "too big":
+        return (f"Found a shape {r['size']:.1f}× the expected die size{n}. A shadow or glare may be joined to it: "
+                "raise Colour change and Brightening. Or check Die side and Tray inner side, mm, and the corners.")
+    if r["why"] == "not square":
+        return (f"Found a shape {r['aspect']:.1f}× longer than wide{n}. Something is touching the die, "
+                "or a shadow is joined to it: raise Colour change and Brightening.")
+    return (f"Found a die-sized shape with holes (only {r['fill']:.0%} solid){n}. Dark bands or glare aren't "
+            "counting as die: lower Colour change and Brightening.")
 
 
 def crop_die(tray, d, fill=0.95):

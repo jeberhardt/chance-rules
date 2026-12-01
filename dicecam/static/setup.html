@@ -192,7 +192,12 @@ let captured = [];
 $('capture').onclick = async () => {
   const r = await post('/api/capture');
   captured = r.items;
-  $('items').innerHTML = captured.length ? '' : '<p class="mono">No die found. Check the “What counts as the die” view.</p>';
+  $('items').innerHTML = '';
+  if (!captured.length) {
+    const p = document.createElement('p'); p.className = 'mono';
+    p.textContent = 'No die found. ' + (r.why || '') + ' The “Tray” view marks shapes that were turned down in orange; “What counts as the die” shows what differs from the empty tray.';
+    $('items').appendChild(p);
+  }
   for (const it of captured) {
     const d = document.createElement('div'); d.className = 'item';
     const opts = ['<option value="skip">skip</option>'].concat(LABELS.map(l => `<option ${l === it.guess ? 'selected' : ''}>${l}</option>`));
