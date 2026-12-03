@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chance Rules — Dice Tiles</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+:root {
+  --bg: #F6F7F9; --fg: #17181C; --muted: #5E6270; --line: #D7DAE0;
+  --accent: #1F3A93; --surface: #FFFFFF;
+  --display: "Space Grotesk", system-ui, sans-serif;
+  --body: "Inter", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #121318; --fg: #ECEEF1; --muted: #9A9FAD; --line: #2B2E37;
+  --accent: #8EA6F0; --surface: #1B1D24; color-scheme: dark } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--body); }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 28px 16px 48px; display: grid; gap: 18px; }
+h1 { font-family: var(--display); font-weight: 700; font-size: 1.9rem; margin: 0; letter-spacing: -0.01em; }
+.lede { margin: 4px 0 0; color: var(--muted); line-height: 1.55; max-width: 72ch; }
+figure { margin: 0; display: grid; gap: 8px; max-width: 100%; }
+figcaption { font-family: var(--display); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+#stage { max-width: 100%; overflow: auto; }
+#stage canvas { display: block; cursor: pointer; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+button { font: 500 0.95rem var(--body); background: var(--accent); color: var(--bg); border: 0;
+  padding: 10px 18px; border-radius: 6px; cursor: pointer; }
+button:disabled { opacity: 0.55; cursor: default; }
+button.ghost { background: transparent; color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); padding: 7px 14px; font-size: 0.85rem; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stepper { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 0.9rem; }
+.stepper button { min-width: 2.2em; padding: 6px 0; }
+.mono { font-family: var(--mono); font-size: 0.82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+#columns { color: var(--fg); min-width: 1.5em; text-align: center; }
+label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 0.9rem; }
+select { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.credit { font-size: 0.82rem; color: var(--muted); margin: 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Chance Rules · dice tiles</h1>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. A tile is either white bands on blue or, inverted, blue bands on white. Under <b>Colour</b>, <b>Random</b> picks either for each new tile; <b>Flip on each hit</b> swaps a cell's colours every time it is clicked, and a cell whose tile hasn't appeared yet takes the opposite of the last cell a click changed; <b>Keep</b> leaves colours as they are. A new grid sets every cell's colours at random, except in Keep. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, and <b>S</b> to save a PNG.</p>
+  </header>
+
+  <figure>
+    <figcaption>Tiles</figcaption>
+    <div id="stage"></div>
+  </figure>
+
+  <div class="controls">
+    <button id="new-grid" type="button">New grid</button>
+    <span class="stepper">Columns
+      <button class="ghost" id="fewer-cols" type="button" aria-label="One fewer column">−</button>
+      <span id="columns" class="mono" aria-live="polite"></span>
+      <button class="ghost" id="more-cols" type="button" aria-label="One more column">+</button>
+    </span>
+    <span class="stepper">Rows
+      <button class="ghost" id="fewer-rows" type="button" aria-label="One fewer row">−</button>
+      <span id="rows" class="mono" aria-live="polite"></span>
+      <button class="ghost" id="more-rows" type="button" aria-label="One more row">+</button>
+    </span>
+    <label for="reverse"><input id="reverse" type="checkbox" checked autocomplete="off"> Reverse bands</label>
+    <label for="colour-mode">Colour
+      <select id="colour-mode" autocomplete="off">
+        <option value="random">Random</option>
+        <option value="flip" selected>Flip on each hit</option>
+        <option value="keep">Keep</option>
+      </select>
+    </label>
+    <button class="ghost" id="save" type="button">Save PNG</button>
+    <span class="mono" id="status" aria-live="polite"></span>
+  </div>
+
+  <p class="credit">Based on dice_tiles by Stephen (sspboyd), ported to p5.js. See <code>design/dice_tiles/LICENSE.md</code>.</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+<script src="dice-tiles-design.js"></script>
+<script>
+// Chance Rules — p5.js port of dice_tiles
+// Based on dice_tiles by Stephen (sspboyd). See design/dice_tiles/LICENSE.md.
+//
+// The maths (sizes, colours, timing) is in dice-tiles-design.js, ported from
+// design.pde; this script is render.pde and dice_tiles.pde: drawing, the
+// grid, the animation loop and input. Behaviour follows
+// design/dice_tiles/handoff/SPEC.md.
+
+const D = window.DiceTiles;
+
+// ---- settings -------------------------------------------------------------
+let columns = 6;             // number of tile columns
+let rows = 6;                // number of tile rows
+const MIN_CELLS = 1, MAX_CELLS = 24;   // limits for both, so tiles stay visible
+const MAX_CANVAS = 900;      // longest canvas side in CSS px, smaller on narrow screens
+
+// ---- state of the current grid --------------------------------------------
+// The canvas is sized to the grid: columns × rows square tiles of a whole
+// number of pixels, so there is no overhang and the offsets are 0.
+let tileSize, offsetX = 0, offsetY = 0;
+
+// Random values for each cell, picked once per tile. Cell = row * columns + column.
+let tileTurns, tileBands, tileGolds, tileDelays;
+let tileInverts = [];        // true: inverted colours (Prussian bands on white)
+let invertsColumns = 0;      // columns tileInverts was laid out for (Keep carries it over)
+
+// The tile a cell showed before it was clicked; it swings out while the new
+// one swings in, and is forgotten once the swap finishes.
+let hasOldTile, oldTurns, oldBands, oldGolds, oldElapsed, oldInverts;
+
+// ---- colour rules (from index.html) ---------------------------------------
+// A tile is normal (white bands on Prussian blue, as designed) or inverted
+// (Prussian blue bands on white). Gold is the same either way.
+//   'random': every new tile is normal or inverted at even odds (the grey
+//             die in index.html: 1–3 one way, 4–6 the other)
+//   'flip':   clicking a cell swaps its colours; a cell whose tile had not
+//             appeared yet takes the opposite of the last cell a click
+//             changed (normal if none since the last new grid)
+//   'keep':   colours stay as they are
+// A new grid sets every cell at random in 'random' and 'flip' (like "Roll
+// every cell"), and keeps each cell's colours in 'keep'.
+let colourMode = 'flip';
+let lastInvert = null;       // colours of the last cell a click changed (null: none yet)
+const randomInvert = () => Math.random() < 0.5;
+
+function tileColours(inverted) {
+  return inverted ? { ground: D.BAND_COLOUR, band: D.BACKGROUND_COLOUR }
+                  : { ground: D.BACKGROUND_COLOUR, band: D.BAND_COLOUR };
+}
+
+let gridStartTime = 0;       // millis() when the current grid began
+let saveWhenDone = false;    // S was pressed during the animation
+
+// ---- p5 set-up ------------------------------------------------------------
+function setup() {
+  // newGrid() sizes the canvas. p5 draws at the screen's real density.
+  const c = createCanvas(10, 10);
+  c.parent('stage');
+  c.mousePressed(cellPressed);
+  newGrid();
+}
+
+// ---- building and drawing the grid ----------------------------------------
+// The largest whole-pixel tile that fits columns × rows inside a
+// MAX_CANVAS box (narrower if the page is), then a canvas exactly that size.
+function layoutGrid() {
+  const avail = document.getElementById('stage').clientWidth || MAX_CANVAS;
+  const boxW = Math.min(MAX_CANVAS, avail), boxH = MAX_CANVAS;
+  tileSize = Math.max(1, Math.floor(Math.min(boxW / columns, boxH / rows)));
+  const w = tileSize * columns, h = tileSize * rows;
+  // true: don't redraw yet, the tile arrays may not match the new grid
+  if (w !== width || h !== height) resizeCanvas(w, h, true);
+}
+
+function newGrid() {
+  // Keep: carry each cell's colours over by row and column (a cell the old
+  // grid didn't have starts normal). Read before the old size is replaced.
+  const prevInverts = tileInverts, prevColumns = invertsColumns;
+  const prevRows = prevColumns ? prevInverts.length / prevColumns : 0;
+  invertsColumns = columns;
+  layoutGrid();
+
+  const n = rows * columns;
+  tileInverts = new Array(n);
+  oldInverts = new Array(n).fill(false);
+  for (let cell = 0; cell < n; cell++) {
+    const r = Math.floor(cell / columns), c = cell % columns;
+    const had = r < prevRows && c < prevColumns;
+    tileInverts[cell] = colourMode === 'keep'
+      ? (had ? prevInverts[r * prevColumns + c] : false)
+      : randomInvert();
+  }
+  lastInvert = null;         // every cell changed: no single last cell
+
+  tileTurns = new Array(n); tileBands = new Array(n);
+  tileGolds = new Array(n); tileDelays = new Array(n);
+  hasOldTile = new Array(n).fill(false);
+  oldTurns = new Array(n); oldBands = new Array(n).fill(1);
+  oldGolds = new Array(n); oldElapsed = new Array(n).fill(0);
+
+  for (let cell = 0; cell < n; cell++) {
+    randomiseTile(cell);
+    tileDelays[cell] = Math.random() * D.MAX_DELAY_MS;
+  }
+
+  gridStartTime = millis();
+  document.getElementById('columns').textContent = columns;
+  document.getElementById('rows').textContent = rows;
+  document.getElementById('fewer-cols').disabled = columns <= MIN_CELLS;
+  document.getElementById('more-cols').disabled = columns >= MAX_CELLS;
+  document.getElementById('fewer-rows').disabled = rows <= MIN_CELLS;
+  document.getElementById('more-rows').disabled = rows >= MAX_CELLS;
+  loop();
+}
+
+function randomiseTile(cell) {
+  tileTurns[cell] = Math.floor(Math.random() * 4);               // 0–3 quarter turns
+  tileGolds[cell] = D.goldShade(Math.random());
+  tileBands[cell] = 1 + Math.floor(Math.random() * D.MAX_BANDS); // 1–6 bands
+}
+
+function draw() {
+  background(D.BACKGROUND_COLOUR);
+
+  const timeSinceStart = millis() - gridStartTime;
+  let allSettled = true;
+
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const cell = row * columns + column;
+      // ms since this tile started swinging; negative until its delay is over
+      const elapsed = timeSinceStart - tileDelays[cell];
+
+      if (elapsed >= D.swingDuration(oldBands[cell])) hasOldTile[cell] = false;
+      const swinging = elapsed < D.swingDuration(tileBands[cell]) || hasOldTile[cell];
+      if (swinging) allSettled = false;
+      if (elapsed <= 0 && !hasOldTile[cell]) continue;   // not started: cell stays empty
+
+      const x = offsetX + column * tileSize;
+      const y = offsetY + row * tileSize;
+
+      // Clip only while swinging; settled tiles are drawn unclipped.
+      if (swinging) {
+        drawingContext.save();
+        drawingContext.beginPath();
+        drawingContext.rect(x, y, tileSize, tileSize);
+        drawingContext.clip();
+      }
+
+      // A tile paints its own ground only where the canvas background isn't
+      // already the right colour: when it is inverted, or when it is
+      // replacing an inverted tile. Otherwise the gaps stay unpainted, as
+      // in the original design.
+      const oldInv = hasOldTile[cell] && oldInverts[cell];
+      if (hasOldTile[cell]) {
+        const a = D.leavingAngles(elapsed, oldElapsed[cell], oldBands[cell]);
+        drawTileInCell(x, y, oldTurns[cell], oldBands[cell], oldGolds[cell], a,
+                       oldInverts[cell], oldInv);
+      }
+      const a = D.arrivingAngles(elapsed, tileBands[cell]);
+      drawTileInCell(x, y, tileTurns[cell], tileBands[cell], tileGolds[cell], a,
+                     tileInverts[cell], tileInverts[cell] || oldInv);
+
+      if (swinging) drawingContext.restore();
+    }
+  }
+
+  if (allSettled) {
+    noLoop();                // nothing moves until the next input
+    setStatus('');
+    if (saveWhenDone) { saveWhenDone = false; saveImage(); }
+  }
+}
+
+// ---- drawing one tile (render.pde) ----------------------------------------
+// Turn the tile about the cell's centre, then make its band corner (the
+// bottom-left before turning) the origin; bands swing about that corner.
+function drawTileInCell(x, y, turns, numBands, gold, bandAngles, inverted, paintGround) {
+  const half = tileSize / 2;
+  push();
+  translate(x + half, y + half);
+  rotate(D.HALF_PI * turns);
+  translate(-half, half);
+  drawTile(tileSize, numBands, gold, bandAngles, tileColours(inverted), paintGround);
+  pop();
+}
+
+// Ground (only if paintGround), then all bands, then all gold. Otherwise
+// the gaps are not painted: they are the background (or, during a swap, the
+// old tile) showing through.
+// The ground is the tile's square, swinging about the band corner with
+// band 1, so an inverted tile sweeps in the same way its bands do. At rest
+// it is exactly the cell, so settled tiles need no clipping.
+function drawTile(size, numBands, gold, bandAngles, colours, paintGround) {
+  if (paintGround) {
+    push();
+    rotate(bandAngles[0]);
+    noStroke();
+    fill(colours.ground);
+    rect(0, -size, size, size);
+    pop();
+  }
+  // k counts the tile's bands in the order they move (k = 1 first); each
+  // one draws at position bandSlot(k), with the gold in the gap just
+  // outside it.
+  for (let k = 1; k <= numBands; k++) {
+    push(); rotate(bandAngles[k - 1]); drawBand(size, bandSlot(k), colours.band); pop();
+  }
+  for (let k = 1; k <= numBands; k++) {
+    push(); rotate(bandAngles[k - 1]); drawGoldCircles(size, bandSlot(k), gold); pop();
+  }
+}
+
+// Reverse bands (from index.html): a tile's bands count in from the far
+// side instead of out from the corner. A 1 is then the outermost, thinnest
+// band (band 6, with gap 6's single gold circle), and a 6 fills in down to
+// the quarter-disc in the corner. The k-th band also moves k-th, so a
+// reversed tile swings in from the outside in.
+let reverseBands = true;
+const bandSlot = k => reverseBands ? D.MAX_BANDS + 1 - k : k;
+
+function drawBand(size, band, colour) {
+  if (band === 1) {
+    // a filled quarter-disc in the corner
+    noStroke();
+    fill(colour);
+    const d = 2 * D.levelRadius(1, size);
+    arc(0, 0, d, d, -D.HALF_PI, 0, PIE);
+    return;
+  }
+  // one thick stroke along the middle of the band, flat (butt) ends
+  const inner = D.levelRadius(2 * band - 2, size);
+  const outer = D.levelRadius(2 * band - 1, size);
+  noFill();
+  stroke(colour);
+  strokeCap(SQUARE);         // p5's SQUARE is a flat 'butt' cap
+  strokeWeight(outer - inner);
+  arc(0, 0, inner + outer, inner + outer, -D.HALF_PI, 0, OPEN);
+}
+
+function drawGoldCircles(size, gap, gold) {
+  const { middle, diameter, angles } = D.goldGap(gap, size);
+  noStroke();
+  fill(gold[0], gold[1], gold[2]);
+  for (const a of angles) circle(middle * Math.cos(a), middle * Math.sin(a), diameter);
+}
+
+// ---- input ----------------------------------------------------------------
+// Click (on press) a cell to swap just that tile.
+function cellPressed() {
+  const column = Math.floor((mouseX - offsetX) / tileSize);
+  const row = Math.floor((mouseY - offsetY) / tileSize);
+  if (column < 0 || column >= columns || row < 0 || row >= rows) return;
+  swapTile(row * columns + column, millis() - gridStartTime);
+  loop();
+}
+
+// The current tile becomes the old one (if it was showing) and swings out
+// while a new random tile swings in, starting now. Clicking again mid-swap
+// drops the tile already on its way out; that is intended (SPEC section 10).
+function swapTile(cell, startTime) {
+  const elapsed = startTime - tileDelays[cell];
+  const showing = elapsed > 0;
+  hasOldTile[cell] = showing;
+  oldTurns[cell] = tileTurns[cell];
+  oldBands[cell] = tileBands[cell];
+  oldGolds[cell] = tileGolds[cell];
+  oldInverts[cell] = tileInverts[cell];
+  oldElapsed[cell] = elapsed;
+  randomiseTile(cell);
+  tileInverts[cell] = clickedColours(cell, showing);
+  lastInvert = tileInverts[cell];
+  tileDelays[cell] = startTime;
+}
+
+// The new tile's colours when a cell is clicked (see colour rules above).
+// A tile that hadn't appeared yet counts as an empty cell.
+function clickedColours(cell, showing) {
+  if (colourMode === 'random') return randomInvert();
+  if (colourMode === 'flip') {
+    if (showing) return !tileInverts[cell];
+    return lastInvert === null ? false : !lastInvert;
+  }
+  return tileInverts[cell];  // keep
+}
+
+// Each change starts a new animated grid; at a limit nothing happens.
+const clampCells = n => Math.min(MAX_CELLS, Math.max(MIN_CELLS, n));
+function changeColumns(delta) {
+  const n = clampCells(columns + delta);
+  if (n === columns) return;
+  columns = n;
+  newGrid();
+}
+function changeRows(delta) {
+  const n = clampCells(rows + delta);
+  if (n === rows) return;
+  rows = n;
+  newGrid();
+}
+
+function requestSave() {
+  if (isLooping()) {         // still animating: save once everything settles
+    saveWhenDone = true;
+    setStatus('Saving when the tiles settle…');
+  } else {
+    saveImage();
+  }
+}
+
+function saveImage() {
+  const d = new Date(), p = (n, w = 2) => String(n).padStart(w, '0');
+  const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-` +
+    `${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${p(d.getMilliseconds(), 3)}`;
+  saveCanvas(`dice_tiles-${stamp}`, 'png');
+  setStatus('Saved');
+}
+
+function setStatus(msg) { document.getElementById('status').textContent = msg; }
+
+function keyPressed() {
+  // leave keys alone while a button has focus (Space/Enter press it), and
+  // all keys while the colour menu has focus (arrows change it)
+  const el = document.activeElement;
+  if (el && el.tagName === 'SELECT') return;
+  if (el && /^(BUTTON|INPUT|TEXTAREA)$/.test(el.tagName) && (key === ' ' || key === 'Enter')) return;
+  if (key === 'r' || key === 'R') { newGrid(); return false; }
+  if (key === 's' || key === 'S') { requestSave(); return false; }
+  if (keyCode === RIGHT_ARROW) { changeColumns(1); return false; }
+  if (keyCode === LEFT_ARROW) { changeColumns(-1); return false; }
+  if (keyCode === DOWN_ARROW) { changeRows(1); return false; }
+  if (keyCode === UP_ARROW) { changeRows(-1); return false; }
+}
+
+document.getElementById('new-grid').addEventListener('click', () => newGrid());
+document.getElementById('more-cols').addEventListener('click', () => changeColumns(1));
+document.getElementById('fewer-cols').addEventListener('click', () => changeColumns(-1));
+document.getElementById('more-rows').addEventListener('click', () => changeRows(1));
+document.getElementById('fewer-rows').addEventListener('click', () => changeRows(-1));
+document.getElementById('save').addEventListener('click', () => requestSave());
+document.getElementById('colour-mode').addEventListener('change', e => { colourMode = e.target.value; });
+// Applies to every tile straight away, moving or settled, as in index.html.
+document.getElementById('reverse').addEventListener('change', e => { reverseBands = e.target.checked; redraw(); });
+</script>
+</body>
+</html>

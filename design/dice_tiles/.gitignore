@@ -1,0 +1,6 @@
+# Saved renders
+output/
+
+# Processing autosaves and macOS metadata
+*.autosave
+.DS_Store
