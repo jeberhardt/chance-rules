@@ -102,6 +102,27 @@ calibrate the screen with a bank card. That setting is saved in this browser.
 After that, **http://localhost:8000/#kiosk** shows just the grid. To open it
 full-screen: `chromium-browser --kiosk http://localhost:8000/#kiosk`
 
+## Saving tile grids to Sanity
+
+The Pi also serves the dice tiles page at **http://localhost:8000/tiles**
+(`chance_rules_ratio.html` and `dice-tiles-design.js` from the folder above
+this one, so copy those next to `dicecam/` on the Pi). There, **Save to
+Sanity**, or **S** in full screen, saves the grid and the order its tiles
+were filled in, and shows a QR code. The QR code links to
+`http://<pi-name>.local:8000/tiles?replay=<id>`, which builds the grid again
+in that order with square tiles, so a phone on the same Wi-Fi can open it.
+
+The Sanity write token stays on the Pi, in `data/sanity.json`:
+
+```json
+{ "project_id": "uvy7nvrt", "dataset": "production", "token": "<write token>" }
+```
+
+Add `"share_base": "https://…/tiles"` to make the QR code point somewhere
+else, such as a hosted copy of the page. The environment variables
+`SANITY_PROJECT_ID`, `SANITY_DATASET` and `SANITY_TOKEN` override the file.
+Saving needs the Pi to be online.
+
 ## Settings worth knowing
 
 | Setting | Default | What it does |

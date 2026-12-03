@@ -11,6 +11,10 @@ A Pi camera looks straight down at the real dice tray. This program:
 
 It also serves the pages:  http://localhost:8000/        the grid (kiosk)
                            http://localhost:8000/setup   calibrate + train
+                           http://localhost:8000/tiles   the dice tiles (√2), from
+                                                         ../chance_rules_ratio.html
+and saves tile grids to Sanity for the tiles page (see SANITY below), so the
+write token stays on the Pi and never reaches a browser.
 Run:   python3 server.py            (Pi camera)
        python3 server.py --usb 0    (a USB webcam instead)
        python3 server.py --sim      (fake photos, for trying it anywhere)
@@ -22,12 +26,16 @@ import math
 import os
 import queue
 import random
+import socket
 import threading
 import time
 import uuid
 from collections import Counter
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse, parse_qs, quote, urlencode
+from urllib.request import Request, urlopen
 
 import cv2
 import numpy as np
@@ -38,8 +46,12 @@ from model import LABELS, FaceReader
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
 STATIC = os.path.join(HERE, "static")
+ROOT = os.path.dirname(HERE)          # the repo: the tiles page lives here
+ROOT_FILES = {"/tiles": "chance_rules_ratio.html", "/chance_rules_ratio.html": "chance_rules_ratio.html",
+              "/dice-tiles-design.js": "dice-tiles-design.js"}
 SAMPLES = os.path.join(DATA, "samples")
 CONFIG = os.path.join(DATA, "config.json")
+SANITY_FILE = os.path.join(DATA, "sanity.json")   # holds the write token: never served
 
 DEFAULTS = {
     "corners": None,        # tray's inner corners in the camera picture: TL, TR, BR, BL
@@ -492,6 +504,114 @@ def stickers_svg(cfg, ratio=0.5):
 
 
 # ---- HTTP -----------------------------------------------------------------------
+# ---- SANITY ---------------------------------------------------------------
+# Tile grids from the tiles page live in Sanity as "tileGrid" documents. The
+# cells are in the order they were filled: the order the tiles started to
+# swing in, a clicked tile counting from its click (so a tile filled more
+# than once is kept at its last fill). Times between fills aren't kept.
+#   { _type: "tileGrid", savedAt, columns, rows,
+#     cells: [{ row, col, bands, turns, gold: [r, g, b] }] }   row/col from 1
+# Settings come from SANITY_PROJECT_ID, SANITY_DATASET and SANITY_TOKEN, or
+# from data/sanity.json: {"project_id": ..., "dataset": ..., "token": ...}.
+# Saving returns a link to replay the grid, for the QR code. A phone can't
+# open "localhost", so the link uses the Pi's own name on the network
+# (http://<hostname>.local:8000/tiles?replay=<id>) unless data/sanity.json
+# sets "share_base" (e.g. a page hosted elsewhere): <share_base>?replay=<id>.
+SANITY_API = "v2025-02-19"
+MAX_CELLS = 24                        # the tiles page's limit on rows and columns
+
+
+class SanityError(Exception):
+    pass
+
+
+def sanity_settings():
+    s = {}
+    try:
+        with open(SANITY_FILE) as f:
+            s = json.load(f)
+    except FileNotFoundError:
+        pass
+    s = {"project_id": os.environ.get("SANITY_PROJECT_ID", s.get("project_id")),
+         "dataset": os.environ.get("SANITY_DATASET", s.get("dataset", "production")),
+         "token": os.environ.get("SANITY_TOKEN", s.get("token"))}
+    if not s["project_id"] or not s["token"]:
+        raise SanityError("Saving isn't set up: put project_id and token in data/sanity.json.")
+    return s
+
+
+def sanity_call(path, body=None, params=None):
+    s = sanity_settings()
+    url = f"https://{s['project_id']}.api.sanity.io/{SANITY_API}/data/{path}/{quote(s['dataset'])}"
+    if params:
+        url += "?" + urlencode(params)
+    req = Request(url, data=None if body is None else json.dumps(body).encode(),
+                  headers={"Authorization": f"Bearer {s['token']}", "Content-Type": "application/json"})
+    try:
+        with urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read())
+    except HTTPError as e:
+        try:
+            err = json.loads(e.read()).get("error", {})
+            msg = err.get("description") or err.get("message") or str(err)
+        except Exception:
+            msg = e.reason
+        raise SanityError(f"Sanity said {e.code}: {msg}")
+    except URLError as e:
+        raise SanityError(f"Can't reach Sanity (is the Pi online?): {e.reason}")
+
+
+def clean_grid(b):
+    """Check a grid sent by the tiles page and turn it into a Sanity document."""
+    columns, rows = int(b["columns"]), int(b["rows"])
+    if not (1 <= columns <= MAX_CELLS and 1 <= rows <= MAX_CELLS):
+        raise ValueError("grid size out of range")
+    cells, seen = [], set()
+    for c in b["cells"]:
+        row, col = int(c["row"]), int(c["col"])
+        if not (1 <= row <= rows and 1 <= col <= columns) or (row, col) in seen:
+            raise ValueError("bad or repeated cell")
+        seen.add((row, col))
+        bands, turns = int(c["bands"]), int(c["turns"])
+        gold = [int(v) for v in c["gold"]]
+        if not (1 <= bands <= 6 and 0 <= turns <= 3 and len(gold) == 3 and all(0 <= v <= 255 for v in gold)):
+            raise ValueError("bands must be 1-6, turns 0-3, gold three values 0-255")
+        cells.append({"_key": uuid.uuid4().hex[:12], "_type": "cell", "row": row, "col": col,
+                      "bands": bands, "turns": turns, "gold": gold})
+    if not cells:
+        raise ValueError("the grid is empty")
+    return {"_type": "tileGrid", "savedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "columns": columns, "rows": rows, "cells": cells}
+
+
+def save_grid(b):
+    r = sanity_call("mutate", {"mutations": [{"create": clean_grid(b)}]}, {"returnIds": "true"})
+    return r["results"][0]["id"]
+
+
+def share_url(gid, port):
+    try:
+        with open(SANITY_FILE) as f:
+            base = json.load(f).get("share_base")
+    except (FileNotFoundError, ValueError):
+        base = None
+    if not base:
+        host = socket.gethostname().split(".")[0]
+        base = f"http://{host}.local:{port}/tiles"
+    return f"{base}?replay={quote(gid)}"
+
+
+def list_grids():
+    q = '*[_type == "tileGrid"] | order(savedAt desc)[0...50]{"id": _id, savedAt, columns, rows, "count": count(cells)}'
+    return sanity_call("query", params={"query": q})["result"]
+
+
+def get_grid(gid):
+    q = ('*[_type == "tileGrid" && _id == $id][0]'
+         '{"id": _id, savedAt, columns, rows, cells[]{row, col, bands, turns, gold}}')
+    return sanity_call("query", params={"query": q, "$id": json.dumps(gid)})["result"]
+
+
 def make_handler(app, bus):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -521,6 +641,15 @@ def make_handler(app, bus):
                 return self._file("index.html")
             if u.path in ("/setup", "/setup.html"):
                 return self._file("setup.html")
+            if u.path in ROOT_FILES:
+                name = ROOT_FILES[u.path]
+                try:
+                    with open(os.path.join(ROOT, name), "rb") as f:
+                        body = f.read()
+                except FileNotFoundError:
+                    return self._send(404, f"{name} not found: copy it next to the dicecam folder.".encode(), "text/plain")
+                ctype = "application/javascript" if name.endswith(".js") else "text/html; charset=utf-8"
+                return self._send(200, body, ctype)
             if u.path == "/frame.jpg":
                 view = parse_qs(u.query).get("view", ["tray"])[0]
                 return self._send(200, app.jpeg(view), "image/jpeg")
@@ -531,6 +660,17 @@ def make_handler(app, bus):
                                    "counts": app.sample_counts(), "labels": LABELS})
             if u.path == "/events":
                 return self._events()
+            if u.path == "/api/grids":
+                try:
+                    return self._json({"ok": True, "grids": list_grids()})
+                except SanityError as e:
+                    return self._json({"ok": False, "error": str(e)}, 502)
+            if u.path.startswith("/api/grids/"):
+                try:
+                    g = get_grid(u.path[len("/api/grids/"):])
+                except SanityError as e:
+                    return self._json({"ok": False, "error": str(e)}, 502)
+                return self._json({"ok": True, "grid": g}) if g else self._json({"ok": False, "error": "No such grid."}, 404)
             if u.path == "/favicon.ico":
                 return self._send(204, b"", "image/x-icon")
             if u.path == "/p5.min.js":
@@ -582,6 +722,12 @@ def make_handler(app, bus):
                     return self._json({"items": items, "why": None if items else app.why_no_die()})
                 if u.path == "/api/label":
                     return self._json({"saved": app.save_labels(b.get("items", [])), "counts": app.sample_counts()})
+                if u.path == "/api/grids":
+                    try:
+                        gid = save_grid(b)
+                        return self._json({"ok": True, "id": gid, "url": share_url(gid, self.server.server_address[1])})
+                    except SanityError as e:
+                        return self._json({"ok": False, "error": str(e)}, 502)
                 if u.path == "/api/train":
                     return self._json(app.reader.train(SAMPLES))
                 if u.path == "/api/relock":

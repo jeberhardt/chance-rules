@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chance Rules — Dice Tiles (√2 ratio)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+:root {
+  --bg: #F6F7F9; --fg: #17181C; --muted: #5E6270; --line: #D7DAE0;
+  --accent: #1F3A93; --surface: #FFFFFF;
+  --display: "Space Grotesk", system-ui, sans-serif;
+  --body: "Inter", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #121318; --fg: #ECEEF1; --muted: #9A9FAD; --line: #2B2E37;
+  --accent: #8EA6F0; --surface: #1B1D24; color-scheme: dark } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--body); }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 28px 16px 48px; display: grid; gap: 18px; }
+h1 { font-family: var(--display); font-weight: 700; font-size: 1.9rem; margin: 0; letter-spacing: -0.01em; }
+.lede { margin: 4px 0 0; color: var(--muted); line-height: 1.55; max-width: 72ch; }
+figure { margin: 0; display: grid; gap: 8px; max-width: 100%; }
+figcaption { font-family: var(--display); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+#stage { max-width: 100%; overflow: auto; }
+#stage canvas { display: block; cursor: pointer; }
+#stage { position: relative; }
+#stage:fullscreen { display: flex; align-items: center; justify-content: center; background: #000; }
+/* QR code to the saved grid, over the grid (also in full screen: it's inside #stage) */
+#qr { position: absolute; right: 24px; bottom: 24px; background: #fff; color: #17181C; border-radius: 10px;
+  padding: 14px 14px 10px; display: grid; gap: 6px; justify-items: center; text-align: center;
+  font: 500 0.9rem var(--body); box-shadow: 0 6px 30px rgba(0,0,0,0.45); cursor: pointer; }
+#qr[hidden] { display: none; }
+#qr svg { display: block; width: min(34vmin, 300px); height: auto; }
+#qr small { color: #5E6270; font-weight: 400; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+button { font: 500 0.95rem var(--body); background: var(--accent); color: var(--bg); border: 0;
+  padding: 10px 18px; border-radius: 6px; cursor: pointer; }
+button:disabled { opacity: 0.55; cursor: default; }
+button.ghost { background: transparent; color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); padding: 7px 14px; font-size: 0.85rem; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stepper { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 0.9rem; }
+.stepper button { min-width: 2.2em; padding: 6px 0; }
+.mono { font-family: var(--mono); font-size: 0.82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+#columns { color: var(--fg); min-width: 1.5em; text-align: center; }
+label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 0.9rem; }
+.credit { font-size: 0.82rem; color: var(--muted); margin: 0; }
+select { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
+a { color: var(--accent); }
+/* ?replay shows saved grids; without it the page makes new ones */
+body.replay .create-only, body:not(.replay) .replay-only { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Chance Rules · dice tiles (√2 ratio)<span class="replay-only"> · replay</span></h1>
+    <p class="lede replay-only">Grids saved to Sanity. Pick one and it builds again tile by tile, in the order it was first filled: the order its tiles swung in, with any tile you clicked counted from its click. The tiles are evenly spaced in time, and drawn square on any monitor. Press <b>R</b> to replay it, <b>S</b> to save a PNG, and <b>F</b> for full screen.</p>
+    <p class="lede create-only">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. Sizes follow <code>dice_tiles_ratio.pdf</code>: every level steps in by the ratio √2, and gap <i>n</i> holds <i>n</i> gold circles, each 1/√2 of the gap wide. Bands fill in from the outside: a 1 is the outermost band (band 6) alone, a 2 adds band 5, and so on until a 6 shows every band down to the quarter-disc in the corner. <b>Click a tile</b> to give just that cell new random values. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). In full screen, <b>S</b> saves to Sanity instead and shows a QR code linking to the saved grid. <b>Save to Sanity</b> keeps the grid and the order its tiles were filled in, to replay on any monitor from <a href="?replay">Saved grids</a>.</p>
+  </header>
+
+  <figure>
+    <figcaption>Tiles</figcaption>
+    <div id="stage"><div id="qr" hidden role="dialog" aria-label="Scan to see this grid"><div id="qr-code"></div><span>Scan to see this grid</span><small>Tap to close</small></div></div>
+  </figure>
+
+  <div class="controls">
+    <span class="replay-only">
+      <label for="saved">Saved grid <select id="saved"><option value="">Loading…</option></select></label>
+    </span>
+    <button class="replay-only" id="replay" type="button" disabled>Replay</button>
+    <button class="create-only" id="new-grid" type="button">New grid</button>
+    <span class="stepper create-only">Columns
+      <button class="ghost" id="fewer-cols" type="button" aria-label="One fewer column">−</button>
+      <span id="columns" class="mono" aria-live="polite"></span>
+      <button class="ghost" id="more-cols" type="button" aria-label="One more column">+</button>
+    </span>
+    <span class="stepper create-only">Rows
+      <button class="ghost" id="fewer-rows" type="button" aria-label="One fewer row">−</button>
+      <span id="rows" class="mono" aria-live="polite"></span>
+      <button class="ghost" id="more-rows" type="button" aria-label="One more row">+</button>
+    </span>
+    <button class="ghost" id="save" type="button">Save PNG</button>
+    <button class="ghost create-only" id="save-sanity" type="button">Save to Sanity</button>
+    <a class="create-only" href="?replay">Saved grids</a>
+    <a class="replay-only" href="?">Make new grids</a>
+    <span class="mono" id="status" aria-live="polite"></span>
+  </div>
+
+  <p class="credit">Based on dice_tiles by Stephen (sspboyd), ported to p5.js. See <code>design/dice_tiles/LICENSE.md</code>.</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="dice-tiles-design.js"></script>
+<script>
+// Chance Rules — p5.js port of dice_tiles
+// Based on dice_tiles by Stephen (sspboyd). See design/dice_tiles/LICENSE.md.
+//
+// The maths (sizes, colours, timing) is in dice-tiles-design.js, ported from
+// design.pde; this script is render.pde and dice_tiles.pde: drawing, the
+// grid, the animation loop and input. Behaviour follows
+// design/dice_tiles/handoff/SPEC.md.
+//
+// This copy draws the bands and gold as set out in
+// design/dice_tiles/dice_tiles_ratio.pdf (OPR = √2) rather than with
+// dice-tiles-design.js's OPR and gold rules; timing and colours still
+// come from dice-tiles-design.js.
+
+const D = window.DiceTiles;
+
+// ---- sizes from dice_tiles_ratio.pdf ----------------------------------------
+// level(k) = 1 − (1/√2)^(k/√2): level k's distance from the band corner as a
+// fraction of the tile width. Band n runs from level 2n−2 to 2n−1, gap n
+// from 2n−1 to 2n. Level 1 = 0.2173, level 12 = 0.9472 (the PDF's table).
+const I_OPR = Math.SQRT1_2;   // 1/√2
+const levelRadius = (level, size) => size * (1 - Math.pow(I_OPR, level * I_OPR));
+
+// Gold in gap n: n circles on the middle of the gap, at (i + ½) × 90° / n
+// from the tile's left edge, each with diameter gap width × 1/√2.
+function goldGap(gap, size) {
+  const start = levelRadius(2 * gap - 1, size);
+  const end = levelRadius(2 * gap, size);
+  const angles = [];
+  for (let i = 0; i < gap; i++) angles.push(-D.HALF_PI + (i + 0.5) * D.HALF_PI / gap);
+  return { middle: (start + end) / 2, diameter: (end - start) * I_OPR, angles };
+}
+
+// ---- settings -------------------------------------------------------------
+let columns = 4;             // number of tile columns
+let rows = 4;                // number of tile rows
+const MIN_CELLS = 1, MAX_CELLS = 24;   // limits for both, so tiles stay visible
+const MAX_CANVAS = 900;      // longest canvas side in CSS px, smaller on narrow screens
+// The monitor this runs on has pixels wider than they are tall: a grid
+// square in pixels measured 163 mm wide × 135 mm tall. So each tile is this
+// fraction as many pixels wide as tall (the height stays as it was), to
+// look square on that monitor. Set it to 1 for a monitor with square pixels.
+//
+// Saved grids are replayed (?replay) on any monitor, so there the tiles are
+// drawn square (PIXEL_ASPECT 1): the squeeze is only for making grids here.
+const REPLAY = new URLSearchParams(location.search).has('replay');
+document.body.classList.toggle('replay', REPLAY);
+const PIXEL_ASPECT = REPLAY ? 1 : 135 / 163;
+
+// ---- state of the current grid --------------------------------------------
+// The canvas is sized to the grid: columns × rows tiles of a whole number
+// of pixels, so there is no overhang and the offsets are 0. tileSize is a
+// tile's height in pixels and the size it is drawn at; it is then squeezed
+// to tileWidth (about tileSize × PIXEL_ASPECT) across.
+let tileSize, tileWidth, offsetX = 0, offsetY = 0;
+
+// Random values for each cell, picked once per tile. Cell = row * columns + column.
+let tileTurns, tileBands, tileGolds, tileDelays;
+
+// The tile a cell showed before it was clicked; it swings out while the new
+// one swings in, and is forgotten once the swap finishes.
+let hasOldTile, oldTurns, oldBands, oldGolds, oldElapsed;
+
+let gridStartTime = 0;       // millis() when the current grid began
+let saveWhenDone = false;    // S was pressed during the animation
+
+// ---- p5 set-up ------------------------------------------------------------
+function setup() {
+  // newGrid() sizes the canvas. p5 draws at the screen's real density.
+  const c = createCanvas(10, 10);
+  c.parent('stage');
+  c.mousePressed(cellPressed);
+  if (REPLAY) { layoutGrid(); loadSavedList(new URLSearchParams(location.search).get('replay')); }
+  else newGrid();
+}
+
+// ---- building and drawing the grid ----------------------------------------
+// The largest whole-pixel tile (tileWidth × tileSize) that fits columns × rows inside a
+// MAX_CANVAS box (narrower if the page is), then a canvas exactly that size.
+// Full screen: the box is the whole screen instead.
+function layoutGrid() {
+  const stage = document.getElementById('stage');
+  let boxW, boxH;
+  if (document.fullscreenElement === stage) {
+    boxW = window.innerWidth; boxH = window.innerHeight;
+  } else {
+    boxW = Math.min(MAX_CANVAS, stage.clientWidth || MAX_CANVAS); boxH = MAX_CANVAS;
+  }
+  tileSize = Math.max(1, Math.floor(Math.min(boxW / (columns * PIXEL_ASPECT), boxH / rows)));
+  tileWidth = Math.max(1, Math.floor(tileSize * PIXEL_ASPECT));
+  const w = tileWidth * columns, h = tileSize * rows;
+  // true: don't redraw yet, the tile arrays may not match the new grid
+  if (w !== width || h !== height) resizeCanvas(w, h, true);
+}
+
+function newGrid() {
+  if (REPLAY) return;        // replay shows saved grids only
+  hideQr();                  // its link was for the grid before
+  resetGrid();
+  for (let cell = 0; cell < rows * columns; cell++) {
+    randomiseTile(cell);
+    tileDelays[cell] = Math.random() * D.MAX_DELAY_MS;
+  }
+  startGrid();
+}
+
+// Size the canvas to columns × rows and make empty tile arrays for it.
+function resetGrid() {
+  layoutGrid();
+  const n = rows * columns;
+  tileTurns = new Array(n); tileBands = new Array(n);
+  tileGolds = new Array(n); tileDelays = new Array(n);
+  hasOldTile = new Array(n).fill(false);
+  oldTurns = new Array(n); oldBands = new Array(n).fill(1);
+  oldGolds = new Array(n); oldElapsed = new Array(n).fill(0);
+}
+
+// Start the tiles swinging in, each after its own tileDelays[cell].
+function startGrid() {
+  gridStartTime = millis();
+  document.getElementById('columns').textContent = columns;
+  document.getElementById('rows').textContent = rows;
+  document.getElementById('fewer-cols').disabled = columns <= MIN_CELLS;
+  document.getElementById('more-cols').disabled = columns >= MAX_CELLS;
+  document.getElementById('fewer-rows').disabled = rows <= MIN_CELLS;
+  document.getElementById('more-rows').disabled = rows >= MAX_CELLS;
+  loop();
+}
+
+function randomiseTile(cell) {
+  tileTurns[cell] = Math.floor(Math.random() * 4);               // 0–3 quarter turns
+  tileGolds[cell] = D.goldShade(Math.random());
+  tileBands[cell] = 1 + Math.floor(Math.random() * D.MAX_BANDS); // 1–6 bands
+}
+
+function draw() {
+  background(D.BACKGROUND_COLOUR);
+  if (!tileTurns) { noLoop(); return; }   // replay: no grid picked yet
+
+  const timeSinceStart = millis() - gridStartTime;
+  let allSettled = true;
+
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const cell = row * columns + column;
+      // ms since this tile started swinging; negative until its delay is over
+      if (tileDelays[cell] === Infinity) continue;       // replay: a cell the saved grid left empty
+      const elapsed = timeSinceStart - tileDelays[cell];
+
+      if (elapsed >= D.swingDuration(oldBands[cell])) hasOldTile[cell] = false;
+      const swinging = elapsed < D.swingDuration(tileBands[cell]) || hasOldTile[cell];
+      if (swinging) allSettled = false;
+      if (elapsed <= 0 && !hasOldTile[cell]) continue;   // not started: cell stays empty
+
+      const x = offsetX + column * tileWidth;
+      const y = offsetY + row * tileSize;
+
+      // Clip only while swinging; settled tiles are drawn unclipped.
+      if (swinging) {
+        drawingContext.save();
+        drawingContext.beginPath();
+        drawingContext.rect(x, y, tileWidth, tileSize);
+        drawingContext.clip();
+      }
+
+      if (hasOldTile[cell]) {
+        const a = D.leavingAngles(elapsed, oldElapsed[cell], oldBands[cell]);
+        drawTileInCell(x, y, oldTurns[cell], oldBands[cell], oldGolds[cell], a);
+      }
+      const a = D.arrivingAngles(elapsed, tileBands[cell]);
+      drawTileInCell(x, y, tileTurns[cell], tileBands[cell], tileGolds[cell], a);
+
+      if (swinging) drawingContext.restore();
+    }
+  }
+
+  if (allSettled) {
+    noLoop();                // nothing moves until the next input
+    setStatus('');
+    if (saveWhenDone) { saveWhenDone = false; saveImage(); }
+  }
+}
+
+// ---- drawing one tile (render.pde) ----------------------------------------
+// Turn the tile about the cell's centre, then make its band corner (the
+// bottom-left before turning) the origin; bands swing about that corner.
+// The tile is drawn square and squeezed across the screen to tileWidth.
+function drawTileInCell(x, y, turns, numBands, gold, bandAngles) {
+  const half = tileSize / 2;
+  push();
+  translate(x + tileWidth / 2, y + half);
+  scale(tileWidth / tileSize, 1);
+  rotate(D.HALF_PI * turns);
+  translate(-half, half);
+  drawTile(tileSize, numBands, gold, bandAngles);
+  pop();
+}
+
+// All bands, then all gold. The gaps are not painted: they are the
+// background (or, during a swap, the old tile) showing through.
+// Bands fill in from the outside: a tile with 1 band shows band 6 alone,
+// 2 bands shows bands 6 and 5, and so on until 6 bands shows all of them,
+// down to the quarter-disc in the corner. Each band brings the gold in the
+// gap just outside it. The innermost band shown moves first and band 6 (the
+// longest, outermost) moves last: bandAngles[0] goes to the innermost.
+const bandSlot = k => D.MAX_BANDS + 1 - k;
+function drawTile(size, numBands, gold, bandAngles) {
+  for (let k = 1; k <= numBands; k++) {
+    push(); rotate(bandAngles[numBands - k]); drawBand(size, bandSlot(k), D.BAND_COLOUR); pop();
+  }
+  for (let k = 1; k <= numBands; k++) {
+    push(); rotate(bandAngles[numBands - k]); drawGoldCircles(size, bandSlot(k), gold); pop();
+  }
+}
+
+function drawBand(size, band, colour) {
+  if (band === 1) {
+    // a filled quarter-disc in the corner
+    noStroke();
+    fill(colour);
+    const d = 2 * levelRadius(1, size);
+    arc(0, 0, d, d, -D.HALF_PI, 0, PIE);
+    return;
+  }
+  // one thick stroke along the middle of the band, flat (butt) ends
+  const inner = levelRadius(2 * band - 2, size);
+  const outer = levelRadius(2 * band - 1, size);
+  noFill();
+  stroke(colour);
+  strokeCap(SQUARE);         // p5's SQUARE is a flat 'butt' cap
+  strokeWeight(outer - inner);
+  arc(0, 0, inner + outer, inner + outer, -D.HALF_PI, 0, OPEN);
+}
+
+function drawGoldCircles(size, gap, gold) {
+  const { middle, diameter, angles } = goldGap(gap, size);
+  noStroke();
+  fill(gold[0], gold[1], gold[2]);
+  for (const a of angles) circle(middle * Math.cos(a), middle * Math.sin(a), diameter);
+}
+
+// ---- input ----------------------------------------------------------------
+// Click (on press) a cell to swap just that tile.
+function cellPressed() {
+  if (REPLAY || !tileTurns) return;   // a saved grid stays as it was
+  const column = Math.floor((mouseX - offsetX) / tileWidth);
+  const row = Math.floor((mouseY - offsetY) / tileSize);
+  if (column < 0 || column >= columns || row < 0 || row >= rows) return;
+  swapTile(row * columns + column, millis() - gridStartTime);
+  loop();
+}
+
+// The current tile becomes the old one (if it was showing) and swings out
+// while a new random tile swings in, starting now. Clicking again mid-swap
+// drops the tile already on its way out; that is intended (SPEC section 10).
+function swapTile(cell, startTime) {
+  const elapsed = startTime - tileDelays[cell];
+  const showing = elapsed > 0;
+  hasOldTile[cell] = showing;
+  oldTurns[cell] = tileTurns[cell];
+  oldBands[cell] = tileBands[cell];
+  oldGolds[cell] = tileGolds[cell];
+  oldElapsed[cell] = elapsed;
+  randomiseTile(cell);
+  tileDelays[cell] = startTime;
+}
+
+// Each change starts a new animated grid; at a limit nothing happens.
+const clampCells = n => Math.min(MAX_CELLS, Math.max(MIN_CELLS, n));
+function changeColumns(delta) {
+  if (REPLAY) return;
+  const n = clampCells(columns + delta);
+  if (n === columns) return;
+  columns = n;
+  newGrid();
+}
+function changeRows(delta) {
+  if (REPLAY) return;
+  const n = clampCells(rows + delta);
+  if (n === rows) return;
+  rows = n;
+  newGrid();
+}
+
+function requestSave() {
+  if (isLooping()) {         // still animating: save once everything settles
+    saveWhenDone = true;
+    setStatus('Saving when the tiles settle…');
+  } else {
+    saveImage();
+  }
+}
+
+function saveImage() {
+  const d = new Date(), p = (n, w = 2) => String(n).padStart(w, '0');
+  const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-` +
+    `${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${p(d.getMilliseconds(), 3)}`;
+  saveCanvas(`dice_tiles-${stamp}`, 'png');
+  setStatus('Saved');
+}
+
+// F toggles full screen for the grid alone. Entering or leaving (Esc too)
+// resizes the canvas and keeps the current tiles.
+function toggleFullscreen() {
+  const stage = document.getElementById('stage');
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (stage.requestFullscreen) stage.requestFullscreen().catch(() => setStatus('Full screen not available'));
+}
+function refit() { layoutGrid(); redraw(); }
+document.addEventListener('fullscreenchange', refit);
+window.addEventListener('resize', () => { if (document.fullscreenElement) refit(); });
+
+function setStatus(msg) { document.getElementById('status').textContent = msg; }
+
+function keyPressed() {
+  // leave Space/Enter alone while a button has focus (they press it)
+  const el = document.activeElement;
+  if (el && /^(BUTTON|INPUT|TEXTAREA)$/.test(el.tagName) && (key === ' ' || key === 'Enter')) return;
+  if (key === 'r' || key === 'R') { if (REPLAY) replayGrid(); else newGrid(); return false; }
+  if (key === 's' || key === 'S') {
+    if (document.fullscreenElement && !REPLAY) saveToSanity(); else requestSave();
+    return false;
+  }
+  if (!document.getElementById('qr').hidden) hideQr();   // any other key closes the QR code
+  if (key === 'f' || key === 'F') { toggleFullscreen(); return false; }
+  if (keyCode === ESCAPE && document.fullscreenElement) { document.exitFullscreen(); return false; }
+  if (keyCode === RIGHT_ARROW) { changeColumns(1); return false; }
+  if (keyCode === LEFT_ARROW) { changeColumns(-1); return false; }
+  if (keyCode === DOWN_ARROW) { changeRows(1); return false; }
+  if (keyCode === UP_ARROW) { changeRows(-1); return false; }
+}
+
+document.getElementById('new-grid').addEventListener('click', () => newGrid());
+document.getElementById('more-cols').addEventListener('click', () => changeColumns(1));
+document.getElementById('fewer-cols').addEventListener('click', () => changeColumns(-1));
+document.getElementById('more-rows').addEventListener('click', () => changeRows(1));
+document.getElementById('fewer-rows').addEventListener('click', () => changeRows(-1));
+document.getElementById('save').addEventListener('click', () => requestSave());
+
+// ---- saved grids (Sanity) ---------------------------------------------------
+// The dice camera's server.py (http://<pi>:8000/tiles) saves and loads grids;
+// it holds the Sanity token, so this page needs to be opened from it.
+// A grid is saved as its cells in the order they were filled: the order the
+// tiles started to swing in (tileDelays, which a click resets to the click's
+// time, so a clicked tile counts from its last fill). Times aren't saved: a
+// replay spreads the tiles evenly over MAX_DELAY_MS, like a new grid.
+let savedGrid = null;        // the grid picked for replay
+
+async function api(path, body) {
+  if (!/^https?:$/.test(location.protocol))
+    throw new Error('Open this page from the dice camera (http://localhost:8000/tiles) to use Sanity.');
+  const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                         body: JSON.stringify(body) } : {});
+  let j = {};
+  try { j = await res.json(); } catch (e) {}
+  if (!res.ok || !j.ok) throw new Error(j.error || `The server answered ${res.status}.`);
+  return j;
+}
+
+async function saveToSanity() {
+  const order = [...tileDelays.keys()].sort((a, b) => tileDelays[a] - tileDelays[b]);
+  const cells = order.map(cell => ({
+    row: Math.floor(cell / columns) + 1, col: cell % columns + 1,
+    bands: tileBands[cell], turns: tileTurns[cell], gold: tileGolds[cell],
+  }));
+  const btn = document.getElementById('save-sanity');
+  btn.disabled = true;
+  setStatus('Saving to Sanity…');
+  try {
+    const { url } = await api('/api/grids', { columns, rows, cells });
+    setStatus(`Saved ${columns} × ${rows} to Sanity`);
+    showQr(url);
+  } catch (e) { setStatus('Not saved: ' + e.message); }
+  btn.disabled = false;
+}
+
+// The QR code sits over the grid, inside #stage so it shows in full screen
+// too. Later it can move to the Pi's second (DSI) screen: everything it
+// needs is the url from the save.
+function showQr(url) {
+  const qr = qrcode(0, 'M');
+  qr.addData(url);
+  qr.make();
+  document.getElementById('qr-code').innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
+  document.getElementById('qr').hidden = false;
+}
+function hideQr() { document.getElementById('qr').hidden = true; }
+document.getElementById('qr').addEventListener('mousedown', e => { e.stopPropagation(); hideQr(); });
+
+async function loadSavedList(pick) {
+  const sel = document.getElementById('saved');
+  try {
+    const { grids } = await api('/api/grids');
+    const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    sel.innerHTML = grids.length
+      ? '<option value="">Pick a grid…</option>' + grids.map(g =>
+          `<option value="${g.id}">${when(g.savedAt)} · ${g.columns} × ${g.rows}</option>`).join('')
+      : '<option value="">No saved grids yet</option>';
+    if (pick && grids.some(g => g.id === pick)) { sel.value = pick; await pickGrid(pick); }
+  } catch (e) {
+    sel.innerHTML = '<option value="">—</option>';
+    setStatus("Couldn't load saved grids: " + e.message);
+  }
+}
+
+async function pickGrid(id) {
+  document.getElementById('replay').disabled = true;
+  if (!id) return;
+  try { savedGrid = (await api('/api/grids/' + encodeURIComponent(id))).grid; }
+  catch (e) { setStatus("Couldn't load that grid: " + e.message); return; }
+  history.replaceState(null, '', '?replay=' + encodeURIComponent(id));   // a link to this grid
+  document.getElementById('replay').disabled = false;
+  replayGrid();
+}
+
+// Build the saved grid again: its tiles swing in one after another in the
+// saved order, evenly spread over MAX_DELAY_MS. Cells it doesn't list stay empty.
+function replayGrid() {
+  if (!savedGrid) return;
+  columns = savedGrid.columns; rows = savedGrid.rows;
+  resetGrid();
+  const n = savedGrid.cells.length, gap = D.MAX_DELAY_MS / n;
+  tileDelays.fill(Infinity);
+  tileBands.fill(1);
+  savedGrid.cells.forEach((t, i) => {
+    const cell = (t.row - 1) * columns + (t.col - 1);
+    tileTurns[cell] = t.turns; tileBands[cell] = t.bands; tileGolds[cell] = t.gold;
+    tileDelays[cell] = i * gap;
+  });
+  saveWhenDone = false;
+  startGrid();
+}
+
+document.getElementById('save-sanity').addEventListener('click', () => saveToSanity());
+document.getElementById('saved').addEventListener('change', e => pickGrid(e.target.value));
+document.getElementById('replay').addEventListener('click', () => replayGrid());
+</script>
+</body>
+</html>
