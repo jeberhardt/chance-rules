@@ -26,6 +26,7 @@ figure { margin: 0; display: grid; gap: 8px; max-width: 100%; }
 figcaption { font-family: var(--display); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 #stage { max-width: 100%; overflow: auto; }
 #stage canvas { display: block; cursor: pointer; }
+#stage:fullscreen { display: flex; align-items: center; justify-content: center; background: #000; }
 .controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
 button { font: 500 0.95rem var(--body); background: var(--accent); color: var(--bg); border: 0;
   padding: 10px 18px; border-radius: 6px; cursor: pointer; }
@@ -46,7 +47,7 @@ select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 <div class="wrap">
   <header>
     <h1>Chance Rules · dice tiles</h1>
-    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. A tile is either white bands on blue or, inverted, blue bands on white. Under <b>Colour</b>, <b>Random</b> picks either for each new tile; <b>Flip on each hit</b> swaps a cell's colours every time it is clicked, and a cell whose tile hasn't appeared yet takes the opposite of the last cell a click changed; <b>Keep</b> leaves colours as they are. A new grid sets every cell's colours at random, except in Keep. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, and <b>S</b> to save a PNG.</p>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. A tile is either white bands on blue or, inverted, blue bands on white. Under <b>Colour</b>, <b>Random</b> picks either for each new tile; <b>Flip on each hit</b> swaps a cell's colours every time it is clicked, and a cell whose tile hasn't appeared yet takes the opposite of the last cell a click changed; <b>Keep</b> leaves colours as they are. A new grid sets every cell's colours at random, except in Keep. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave).</p>
   </header>
 
   <figure>
@@ -149,9 +150,15 @@ function setup() {
 // ---- building and drawing the grid ----------------------------------------
 // The largest whole-pixel tile that fits columns × rows inside a
 // MAX_CANVAS box (narrower if the page is), then a canvas exactly that size.
+// Full screen: the box is the whole screen instead.
 function layoutGrid() {
-  const avail = document.getElementById('stage').clientWidth || MAX_CANVAS;
-  const boxW = Math.min(MAX_CANVAS, avail), boxH = MAX_CANVAS;
+  const stage = document.getElementById('stage');
+  let boxW, boxH;
+  if (document.fullscreenElement === stage) {
+    boxW = window.innerWidth; boxH = window.innerHeight;
+  } else {
+    boxW = Math.min(MAX_CANVAS, stage.clientWidth || MAX_CANVAS); boxH = MAX_CANVAS;
+  }
   tileSize = Math.max(1, Math.floor(Math.min(boxW / columns, boxH / rows)));
   const w = tileSize * columns, h = tileSize * rows;
   // true: don't redraw yet, the tile arrays may not match the new grid
@@ -402,6 +409,17 @@ function saveImage() {
   setStatus('Saved');
 }
 
+// F toggles full screen for the grid alone. Entering or leaving (Esc too)
+// resizes the canvas and keeps the current tiles.
+function toggleFullscreen() {
+  const stage = document.getElementById('stage');
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (stage.requestFullscreen) stage.requestFullscreen().catch(() => setStatus('Full screen not available'));
+}
+function refit() { layoutGrid(); redraw(); }
+document.addEventListener('fullscreenchange', refit);
+window.addEventListener('resize', () => { if (document.fullscreenElement) refit(); });
+
 function setStatus(msg) { document.getElementById('status').textContent = msg; }
 
 function keyPressed() {
@@ -412,6 +430,8 @@ function keyPressed() {
   if (el && /^(BUTTON|INPUT|TEXTAREA)$/.test(el.tagName) && (key === ' ' || key === 'Enter')) return;
   if (key === 'r' || key === 'R') { newGrid(); return false; }
   if (key === 's' || key === 'S') { requestSave(); return false; }
+  if (key === 'f' || key === 'F') { toggleFullscreen(); return false; }
+  if (keyCode === ESCAPE && document.fullscreenElement) { document.exitFullscreen(); return false; }
   if (keyCode === RIGHT_ARROW) { changeColumns(1); return false; }
   if (keyCode === LEFT_ARROW) { changeColumns(-1); return false; }
   if (keyCode === DOWN_ARROW) { changeRows(1); return false; }
