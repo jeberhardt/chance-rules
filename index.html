@@ -2,996 +2,432 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dice Grid — Empty Start</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400&display=swap">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chance Rules</title>
+<meta name="theme-color" content="#003153">
 <style>
-:root {
-  --bg: #F6F7F9; --fg: #17181C; --muted: #5E6270; --line: #D7DAE0;
-  --accent: #1F3A93; --surface: #FFFFFF; --warn: #E4572E;
-  --display: "Space Grotesk", system-ui, sans-serif;
-  --body: "Inter", system-ui, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, monospace;
-}
-@media (prefers-color-scheme: dark) { :root {
-  --bg: #121318; --fg: #ECEEF1; --muted: #9A9FAD; --line: #2B2E37;
-  --accent: #8EA6F0; --surface: #1B1D24; color-scheme: dark } }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--body); }
-.wrap { max-width: 1200px; margin: 0 auto; padding: 28px 16px 48px; display: grid; gap: 18px; }
-h1 { font-family: var(--display); font-weight: 700; font-size: 1.9rem; margin: 0; letter-spacing: -0.01em; }
-h2 { font-family: var(--display); font-weight: 500; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 10px 0 0; }
-.lede { margin: 4px 0 0; color: var(--muted); line-height: 1.55; max-width: 72ch; }
-/* grid and tray side by side, each at true size; wrap when the window is too narrow */
-.stages { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
-.stages figure { margin: 0; display: grid; gap: 8px; max-width: 100%; }
-.stages figcaption { font-family: var(--display); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
-/* true scale: the canvases are never stretched; scroll if bigger than the window */
-#stage, .tray-box { overflow: auto; max-width: 100%; }
-#stage canvas, #tray { display: block; }
-#tray { cursor: grab; touch-action: none; border-radius: 2px; }
-#tray:active { cursor: grabbing; }
-#tray:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
-button { font: 500 0.95rem var(--body); background: var(--accent); color: var(--bg); border: 0;
-  padding: 10px 18px; border-radius: 6px; cursor: pointer; }
-#throw { min-width: 10.5em; }
-button:disabled { opacity: 0.55; cursor: default; }
-button.ghost { background: transparent; color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); padding: 7px 14px; font-size: 0.85rem; }
-button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 0.9rem; }
-input[type=range] { accent-color: var(--accent); width: 140px; }
-select { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
-.tally, .mono { font-family: var(--mono); font-size: 0.82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-#landing { font-family: var(--mono); font-size: 0.85rem; color: var(--fg); min-height: 1.3em; font-variant-numeric: tabular-nums; }
-#log { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-family: var(--mono); font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: grid; gap: 12px; }
-.panel p { margin: 0; line-height: 1.5; font-size: 0.92rem; }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0; }
-.facts div { border-left: 2px solid var(--line); padding-left: 10px; }
-.facts dt { font-size: 0.78rem; color: var(--muted); }
-.facts dd { margin: 2px 0 0; font-family: var(--mono); font-size: 0.95rem; }
-.row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
-.key { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; font-size: 0.85rem; max-width: 640px; }
-@media (max-width: 520px) { .key { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.key li { display: grid; gap: 6px; min-width: 0; }
-.face { aspect-ratio: 1; border-radius: 3px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
-.key b { font-family: var(--mono); font-weight: 400; color: var(--muted); }
+html, body { margin: 0; height: 100%; background: #003153; overflow: hidden; }
+canvas { display: block; touch-action: manipulation; }
+/* one line of news at the bottom (loading, errors), fades out by itself */
+#status { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  max-width: calc(100vw - 32px); padding: 8px 14px; border-radius: 6px; background: rgba(0, 0, 0, 0.55);
+  color: #fff; font: 500 0.9rem/1.4 system-ui, sans-serif; text-align: center; pointer-events: none;
+  opacity: 0; transition: opacity 0.4s; }
+#status.show { opacity: 1; }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <h1>Dice Grid · dice on the table</h1>
-    <p class="lede">Throw the dice into the tray. The tray is the same size as the grid and split into the same cells, and wherever the <b>white</b> die comes to rest picks the one cell that changes. Instead of pips it shows bands: its face is the tile that cell will get, with the same number of bands starting from the same corner, and it turns as the die turns. Pick <b>Straight</b> or <b>Curved</b> bands under Pattern; curved bands are quarter circles around the start corner and meet the curves in neighbouring cells. <b>Line</b> picks how the bands are drawn: clean, felt-tip marker, sketchy hand-drawn or wavy. Tick <b>Reverse bands</b> to change the order: curved, a 1 is the longest arc and a 6 fills in down to the corner; straight, a 1 is the band nearest the middle and the rest alternate side to side outward until a 6 fills the tile. The <b>grey</b> die shows a colour sample instead of pips: whichever way up it lands, light ground with a dark band or dark ground with a light band, is how that cell is coloured. Where it lands doesn't matter. Under <b>Colour</b>, pick <b>Flip on each hit</b> to take the grey die off the table and instead swap a cell between light and dark every time the white die lands on it again; an empty cell instead takes the opposite colour to the last cell a throw changed, or <b>Keep</b> to leave colours as they are. Throw with the button or Space, or press in the tray and flick.</p>
-  </header>
-
-  <div class="stages">
-    <figure>
-      <figcaption>Grid</figcaption>
-      <div id="stage"></div>
-    </figure>
-    <figure>
-      <figcaption>Dice tray</figcaption>
-      <div class="tray-box"><canvas id="tray" tabindex="0" aria-label="Dice tray. Press Enter or Space to throw the dice; drag to flick them."></canvas></div>
-      <div id="landing" aria-live="polite"></div>
-    </figure>
-  </div>
-
-  <div class="controls">
-    <button id="throw" type="button">Throw the dice</button>
-    <button class="ghost" id="roll" type="button">Roll every cell</button>
-    <button class="ghost" id="clear" type="button">Clear grid</button>
-    <label for="size">Grid
-      <select id="size" autocomplete="off">
-        <option value="3">3 × 3</option><option value="4">4 × 4</option><option value="5" selected>5 × 5</option>
-        <option value="6">6 × 6</option><option value="8">8 × 8</option><option value="10">10 × 10</option>
-      </select>
-    </label>
-    <label for="pattern">Pattern
-      <select id="pattern" autocomplete="off">
-        <option value="straight">Straight</option>
-        <option value="curved" selected>Curved</option>
-      </select>
-    </label>
-    <label for="line-style">Line
-      <select id="line-style" autocomplete="off">
-        <option value="clean" selected>Clean</option>
-        <option value="marker">Marker</option>
-        <option value="sketchy">Sketchy</option>
-        <option value="wavy">Wavy</option>
-      </select>
-    </label>
-    <label for="reverse"><input id="reverse" type="checkbox" checked autocomplete="off"> Reverse bands</label>
-    <label for="colour-mode">Colour
-      <select id="colour-mode" autocomplete="off">
-        <option value="die">Grey die</option>
-        <option value="flip" selected>Flip on each hit</option>
-        <option value="keep">Keep</option>
-      </select>
-    </label>
-    <label for="show"><input id="show" type="checkbox"> Show dice</label>
-  </div>
-  <div class="tally" id="tally"></div>
-  <ul id="log" aria-label="Recent throws"></ul>
-
-  <h2>Sizes</h2>
-  <div class="panel">
-    <dl class="facts">
-      <div><dt>Band pitch</dt><dd id="f-pitch"></dd></div>
-      <div><dt>Tile side</dt><dd id="f-tile"></dd></div>
-      <div><dt>Grid side</dt><dd id="f-grid"></dd></div>
-    </dl>
-  </div>
-
-  <h2>Face key</h2>
-  <ul class="key">
-    <li><div class="face" id="face-1"></div><span><b>1</b> One band</span></li>
-    <li><div class="face" id="face-2"></div><span><b>2</b> Two bands</span></li>
-    <li><div class="face" id="face-3"></div><span><b>3</b> Three bands</span></li>
-    <li><div class="face" id="face-4"></div><span><b>4</b> Four bands</span></li>
-    <li><div class="face" id="face-5"></div><span><b>5</b> Five bands</span></li>
-    <li><div class="face" id="face-6"></div><span><b>6</b> Six bands</span></li>
-  </ul>
-</div>
+<div id="status" role="status" aria-live="polite"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
-<script src="line-styles.js"></script>
+<script src="dice-tiles-design.js"></script>
 <script>
-// Dice Grid — p5.js sketch for the Generative Art project
-// ONE DIE AT A TIME VERSION (10 Nov 2026), built on the physical overlay version
+// Chance Rules — dice tiles, filling the browser window.
+// Based on dice_tiles by Stephen (sspboyd). See design/dice_tiles/LICENSE.md.
 //
-// The grid is shown on a screen and stays still between throws. Sizes are in
-// CSS millimetres (96 px per inch); there is no screen calibration. No disc or pivot in this version.
+// Bands and gold follow design/dice_tiles/dice_tiles_ratio.pdf, as in
+// chance_rules_ratio.html; timing and colours come from dice-tiles-design.js.
+// Tiles are always drawn square: this page is for any screen, including the
+// phone that scanned the QR code, so there's no pixel-aspect squeeze.
 //
-// Each cell of an N×N grid is driven by dice (1–6):
-//   • FACE die: number of bands, stacked from one corner.
-//   • TURN die: which corner (1/5 bottom-left, 2/6 top-left,
-//       3 top-right, 4 bottom-right).
-//   • INVERT die: 1–3 → dark bands on light, 4–6 → light bands on dark.
+// With an id in the query string (?replay=<id>, ?id=<id> or just ?<id>), it
+// loads that grid from Sanity and builds it in the order it was first
+// filled. Without one, it grows: a 1 × 1 grid (a single tile), then, 10
+// seconds after each grid has filled, a new grid with one more row, then one
+// more column, alternating, until a tile is less than 20 × 20 px. That last
+// grid stays.
 //
-// Throwing the dice into the tray (see the script below): where the FACE die
-// lands picks one cell; that cell takes FACE and TURN from it, and INVERT
-// from the invert die. "Roll every cell" still sets every cell at once, with
-// the row-weighted face.
-// No tilt in this version: every tile sits at an exact 45° step so all bands
-// share one lattice.
-// PATTERN (whole grid): 'straight' bands at 45°, or 'curved' quarter-circle
-// arcs centred on the start corner. Arcs sit at radii (i + ½)·s/6, so on each
-// edge they cross at points symmetric about its midpoint and meet the arcs of
-// any neighbour whatever its turn.
-// A face of 0 is an empty cell (used by "Clear grid").
+// A grid fills one tile at a time: each tile starts swinging in when the one
+// before it has finished. A new grid fills its cells in a random order; a
+// saved grid in the order it was first filled.
+//
+// Keys:  ← / →   one fewer / one more column (a new grid; stops the growing)
+//        ↑ / ↓   one fewer / one more row (a new grid; stops the growing)
+//        R       start growing again from 1 × 1, or build the saved grid again
+//        F       full screen on / off (Esc also leaves)
+// Click or tap a tile to give it new random values; on a saved grid, a tap
+// builds it again.
 
-// ---- physical setup -------------------------------------------------------
-const BAND_PITCH_MM = 5;
+const D = window.DiceTiles;
 
-const pxPerMm = 96 / 25.4;   // CSS px per mm
-function cellPx() { return (6 * BAND_PITCH_MM / Math.SQRT2) * pxPerMm; }
-function cellMm() { return 6 * BAND_PITCH_MM / Math.SQRT2; }
-function gridMm() { return N * cellMm(); }
+// Sanity: read straight from the public dataset's CDN, no token. Saving
+// goes through the Pi (dicecam/server.py), which holds the write token.
+// The site's origin must be in the Sanity project's CORS origins.
+const SANITY = { projectId: 'uvy7nvrt', dataset: 'production', apiVersion: 'v2025-02-19' };
 
-// ---- state ----------------------------------------------------------------
-let N = 5;
-let dice = [];             // face die:   dice[row][col]    = 0..6 (0 = empty)
-let turns = [];            // turn die:   turns[row][col]   = 1..6
-let inverts = [];          // invert die: inverts[row][col] = 1..6
-let showDice = false;
-let colourMode = 'flip';    // 'die': grey die · 'flip': swap on each repeat hit · 'keep': unchanged
-let lastInvert = null;     // colour of the last cell a throw changed (null: none yet)
-let useInvert = false;     // the grey die is on the table (colourMode === 'die')
-let rollCount = 0;
+// ---- sizes from dice_tiles_ratio.pdf ----------------------------------------
+// level(k) = 1 − (1/√2)^(k/√2), as a fraction of the tile width. Band n runs
+// from level 2n−2 to 2n−1, gap n from 2n−1 to 2n.
+const I_OPR = Math.SQRT1_2;
+const levelRadius = (level, size) => size * (1 - Math.pow(I_OPR, level * I_OPR));
 
-const PAPER = '#ECEEF1';
-const INK = '#1B1B1E';
+// Gold in gap n: n circles on the middle of the gap, at (i + ½) × 90° / n,
+// each with diameter gap width × 1/√2.
+function goldGap(gap, size) {
+  const start = levelRadius(2 * gap - 1, size);
+  const end = levelRadius(2 * gap, size);
+  const angles = [];
+  for (let i = 0; i < gap; i++) angles.push(-D.HALF_PI + (i + 0.5) * D.HALF_PI / gap);
+  return { middle: (start + end) / 2, diameter: (end - start) * I_OPR, angles };
+}
 
-let gridLayer;
+// ---- settings and state ---------------------------------------------------
+const MIN_CELLS = 1, MAX_CELLS = 500;  // limits for columns and rows
+let columns = 1;
+let rows = 1;
 
-// ---- setup / sizing -------------------------------------------------------
+// Growing: GROW_EVERY_MS after a grid has filled, a new grid one row (then
+// one column) bigger, until a tile is smaller than MIN_TILE_PX (CSS pixels).
+const GROW_EVERY_MS = 10000;
+const MIN_TILE_PX = 20;
+let growing = false;
+let growTimer = null;        // the wait before the next step, once a grid has filled
+let growRowsNext = true;     // the next step adds a row (else a column)
+
+// Square tiles of a whole number of pixels, the largest that fit the
+// window, with the grid centred.
+let tileSize = 1, offsetX = 0, offsetY = 0;
+
+// Per cell (row * columns + column): turns 0–3, bands 1–6, gold [r,g,b],
+// and the ms after the grid starts that the tile swings in.
+let tileTurns, tileBands, tileGolds, tileDelays;
+// The tile a clicked cell showed before; it swings out as the new one swings in.
+let hasOldTile, oldTurns, oldBands, oldGolds, oldElapsed;
+let gridStartTime = 0;
+let savedGrid = null;
+// Only the tiles that change are redrawn each frame; the whole grid is
+// redrawn when it's new or the window changes size.
+let fullRedraw = true;
+let drawnSettled;            // per cell: drawn in its settled state since it last changed        // the grid loaded from Sanity, while it's showing
+
+// ---- set-up ---------------------------------------------------------------
 function setup() {
-  const c = createCanvas(10, 10);
-  c.parent('stage');
-  drawFaceKey();
-  clearGrid();
+  createCanvas(windowWidth, windowHeight);
+  const id = gridIdFromUrl();
+  if (id) loadGrid(id); else startGrowing();
 }
 
-function sizeCanvas() {
-  const px = Math.round(N * cellPx());
-  if (px !== width || px !== height) resizeCanvas(px, px);
-  buildGrid();
-  applyLoop();
-  if (typeof onResized === 'function') onResized();
+// ---- growing ----------------------------------------------------------------
+function startGrowing() {
+  stopGrowing();
+  columns = 1; rows = 1;
+  growRowsNext = true;
+  growing = true;
+  newGrid();                 // draw() calls gridFilled() once it has filled
 }
 
-function applyLoop() { noLoop(); redraw(); }
+function stopGrowing() {
+  growing = false;
+  clearTimeout(growTimer);
+  growTimer = null;
+}
 
-function setShowDice(on) { showDice = on; redraw(); }
-function setColourMode(m) {
-  colourMode = m;
-  const on = useInvert = m === 'die';
-  if (!on) tdice = tdice.filter(d => d.kind !== 'invert');   // take it off the table
+// Called by draw() when every tile has settled.
+function gridFilled() {
+  if (growing && !growTimer) growTimer = setTimeout(growStep, GROW_EVERY_MS);
+}
+
+function growStep() {
+  growTimer = null;
+  if (tileSize < MIN_TILE_PX) { stopGrowing(); return; }   // e.g. the window shrank
+  if (growRowsNext) rows = clampCells(rows + 1); else columns = clampCells(columns + 1);
+  growRowsNext = !growRowsNext;
+  newGrid();
+  if (tileSize < MIN_TILE_PX) stopGrowing();               // the last grid stays
+}
+
+function gridIdFromUrl() {
+  const q = new URLSearchParams(location.search);
+  let id = q.get('replay') || q.get('id') || q.get('grid');
+  if (!id) for (const [k, v] of q) if (!v) { id = k; break; }   // ?<id>
+  return id && /^[A-Za-z0-9._-]{1,128}$/.test(id) ? id : null;
+}
+
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight, true);
+  layoutGrid();
+  fullRedraw = true;
   redraw();
-  if (typeof drawTray === 'function') drawTray();
 }
 
-// ---- dice -----------------------------------------------------------------
-function rollDice() {
-  const prev = inverts;
-  lastInvert = null;         // every cell changed: no single last cell
-  dice = []; turns = []; inverts = [];
-  for (let r = 0; r < N; r++) {
-    const f = [], t = [], k = [];
-    for (let c = 0; c < N; c++) {
-      f.push(rollFace(r));
-      t.push(floor(random(1, 7)));
-      k.push(colourMode !== 'keep' ? floor(random(1, 7)) : (prev[r] ? prev[r][c] : 1));   // Keep: leave colours
-    }
-    dice.push(f); turns.push(t); inverts.push(k);
-  }
-  rollCount++;
-  sizeCanvas();
-  if (typeof onRolled === 'function') onRolled(dice, turns, inverts, rollCount);
+function layoutGrid() {
+  tileSize = Math.max(1, Math.floor(Math.min(width / columns, height / rows)));
+  offsetX = Math.floor((width - tileSize * columns) / 2);
+  offsetY = Math.floor((height - tileSize * rows) / 2);
 }
 
-// Empty grid: no bands, light ground everywhere. Single throws then fill it in.
-function clearGrid() {
-  lastInvert = null;
-  dice = []; turns = []; inverts = [];
-  for (let r = 0; r < N; r++) {
-    dice.push(new Array(N).fill(0)); turns.push(new Array(N).fill(1));
-    inverts.push(new Array(N).fill(1));
-  }
-  sizeCanvas();
-  if (typeof onRolled === 'function') onRolled(dice, turns, inverts, rollCount);
+// ---- building grids ---------------------------------------------------------
+function resetGrid() {
+  layoutGrid();
+  const n = rows * columns;
+  tileTurns = new Array(n).fill(0); tileBands = new Array(n).fill(1);
+  tileGolds = new Array(n); tileDelays = new Array(n);
+  hasOldTile = new Array(n).fill(false);
+  oldTurns = new Array(n); oldBands = new Array(n).fill(1);
+  oldGolds = new Array(n); oldElapsed = new Array(n).fill(0);
+  drawnSettled = new Array(n).fill(false);
 }
 
-// A throw has landed: each die changes one setting of the cell it lies in.
-// changes = [{ r, c, kind: 'face' | 'invert', value, turn? }]
-// Every changed cell fades its old tile out to bare paper, then fades the
-// new tile in. Cells nothing landed on are untouched.
-const FADE_MS = 1400;      // whole change: first half out, second half in
-let fades = [];            // [{ x, y, w, oldImg, newImg, start }]
+function newGrid() {
+  forgetSavedGrid();
+  resetGrid();
+  const order = [];
+  for (let cell = 0; cell < rows * columns; cell++) { randomiseTile(cell); order.push(cell); }
+  for (let i = order.length - 1; i > 0; i--) {             // shuffle
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  queueTiles(order);
+  startGrid();
+}
 
-function applyThrow(changes) {
-  const s = width / N, cells = new Map();
-  for (const ch of changes) {
-    const k = ch.r * N + ch.c;
-    if (cells.has(k)) continue;
-    const x = Math.round(ch.c * s), y = Math.round(ch.r * s), w = Math.round((ch.c + 1) * s) - x;
-    cells.set(k, { x, y, w, oldImg: gridLayer.get(x, y, w, w) });
+// One tile after another: each cell starts when the one before it in
+// order has finished swinging in.
+function queueTiles(order) {
+  let t = 0;
+  for (const cell of order) {
+    tileDelays[cell] = t;
+    t += D.swingDuration(tileBands[cell]);
   }
-  for (const ch of changes) {
-    if (ch.kind === 'face') { dice[ch.r][ch.c] = ch.value; turns[ch.r][ch.c] = ch.turn; }
-    else if (ch.kind === 'invert') inverts[ch.r][ch.c] = ch.value;
-  }
-  buildGrid();
-  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { redraw(); return; }
-  const start = millis();
-  fades = [...cells.values()].map(f => ({ ...f, newImg: gridLayer.get(f.x, f.y, f.w, f.w), start }));
-  const f0 = fades[0];
-  ping = { x: f0.x, y: f0.y, w: f0.w, start };
+}
+
+function randomiseTile(cell) {
+  tileTurns[cell] = Math.floor(Math.random() * 4);
+  tileGolds[cell] = D.goldShade(Math.random());
+  tileBands[cell] = 1 + Math.floor(Math.random() * D.MAX_BANDS);
+}
+
+function startGrid() {
+  gridStartTime = millis();
+  fullRedraw = true;
   loop();
 }
 
-// Attention flash: the whole changing cell blinks warm twice while the old
-// tile fades out. It stays strictly inside the cell.
-const PING_MS = 700;
-let ping = null;
-function drawPing() {
-  const t = (millis() - ping.start) / PING_MS;
-  if (t >= 1) { ping = null; return; }
-  const a = Math.pow(Math.sin(t * Math.PI * 2), 2);   // two pulses
-  push();
-  noStroke();
-  fill(228, 87, 46, 215 * a);
-  rect(ping.x, ping.y, ping.w, ping.w);
-  pop();
-}
-
-function drawFades() {
-  const t = (millis() - fades[0].start) / FADE_MS;
-  if (t >= 1) { fades = []; applyLoop(); return; }
-  const ease = u => u * u * (3 - 2 * u);
-  push();
-  noStroke();
-  for (const f of fades) {
-    noTint(); fill(PAPER);
-    rect(f.x, f.y, f.w, f.w);
-    if (t < 0.5) { tint(255, 255 * (1 - ease(t * 2))); image(f.oldImg, f.x, f.y, f.w, f.w); }
-    else         { tint(255, 255 * ease(t * 2 - 1));   image(f.newImg, f.x, f.y, f.w, f.w); }
-  }
-  pop();
-}
-
-const HOME_FACE_CHANCE = 0.75;
-function rowFace(r) { return (r % 6) + 1; }
-function rollFace(r) {
-  const home = rowFace(r);
-  if (random() < HOME_FACE_CHANCE) return home;
-  return random([1, 2, 3, 4, 5, 6].filter(f => f !== home));
-}
-
-function setGridSize(n) { N = n; clearGrid(); }
-
-// ---- drawing --------------------------------------------------------------
-function buildGrid() {
-  fades = [];              // any full redraw cancels fades in progress
-  ping = null;
-  if (!gridLayer || gridLayer.width !== width || gridLayer.height !== height) {
-    if (gridLayer) gridLayer.remove();
-    gridLayer = createGraphics(width, height);
-  }
-  gridLayer.background(PAPER);
-  const cell = width / N;
-  for (let r = 0; r < N; r++)
-    for (let c = 0; c < N; c++)
-      drawTile(dice[r][c], turns[r][c], inverts[r][c], r, c, cell, gridLayer, { x: width / 2, y: height / 2 });
-}
-
-function draw() {
-  if (!gridLayer) return;
-  image(gridLayer, 0, 0, width, height);
-  if (fades.length) drawFades();
-  if (ping) drawPing();
-
-  if (showDice) {
-    const cell = width / N;
-    for (let r = 0; r < N; r++)
-      for (let c = 0; c < N; c++) {
-        drawDie(dice[r][c], c * cell, r * cell, cell, 'face');
-        if (useInvert) drawDie(inverts[r][c], c * cell, r * cell, cell, 'invert');
-        drawDie(turns[r][c], c * cell, r * cell, cell, 'turn');
-      }
-  }
-}
-
-function bandSpacing(s) { return (s * Math.SQRT2) / 6; }
-function bandWidth(s) { return bandSpacing(s) * bandRatio; }
-let bandRatio = 0.5;
-function setBandRatio(f) { bandRatio = f; buildGrid(); drawFaceKey(true); redraw(); }
-let pattern = 'curved';    // 'straight' | 'curved'
-let reverseBands = true;   // true: bands count in from the far side (1 = longest arc)
-function setReverse(on) {
-  reverseBands = on; buildGrid(); drawFaceKey(true); redraw();
-  if (typeof drawTray === 'function') drawTray();
-}
-// Slot (0 = nearest the start corner … 5 = farthest) of the i-th band of v.
-const bandSlot = i => reverseBands ? 5 - i : i;
-// Straight bands, reversed, on the die face: start with the band nearest the
-// middle (slot 3 sits closest to the face's centre line), then alternate
-// sides outward. Grid tiles work this out per tile in drawTile.
-const MIDDLE_OUT = [3, 2, 4, 1, 5, 0];
-const straightSlot = i => reverseBands ? MIDDLE_OUT[i] : i;
-function setLineStyle(v) {
-  lineStyle = v; buildGrid(); drawFaceKey(true); redraw();
-  if (typeof drawTray === 'function') drawTray();
-}
-function setPattern(v) {
-  pattern = v; buildGrid(); drawFaceKey(true); redraw();
-  if (typeof drawTray === 'function') drawTray();
-}
-
-// Curved bands: quarter-circle arcs centred on the start corner (cx, cy),
-// radii (i + ½)·s/6 for i = 0..v−1, all inside the cell. Each arc meets the
-// two edges at that corner at (i + ½)·s/6 from it, which is also a slot
-// measured from the edge's other end, so curves join up across cells.
-function drawArcs(ctx, v, cx, cy, s, color, seed = 0) {
-  const Q = s / 6;
-  for (let i = 0; i < v; i++) {
-    const k = bandSlot(i);
-    arcBand(ctx, cx, cy, s, (k + 0.5) * Q, Q * bandRatio, color, seed + k * 7.31);
-  }
-}
-
-function drawTile(v, t, k, r, c, s, g, origin = null) {
-  const p = g || window;
-  const ctx = g ? g.drawingContext : drawingContext;
-  const h = s / 2;
-  const inverted = k >= 4;
-  const ground = inverted ? INK : PAPER;
-  const band = inverted ? PAPER : INK;
-
-  p.push();
-  p.translate(c * s, r * s);
-  // Snap the cell's edges to whole pixels: cells are a fractional number of
-  // pixels wide, and anti-aliased edges there let the paper show through as
-  // a thin seam between neighbouring cells.
-  const x0 = Math.round(c * s) - c * s, y0 = Math.round(r * s) - r * s;
-  const x1 = Math.round((c + 1) * s) - c * s, y1 = Math.round((r + 1) * s) - r * s;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x0, y0, x1 - x0, y1 - y0);
-  ctx.clip();
-
-  p.noStroke();
-  p.fill(ground);
-  p.rect(x0, y0, x1 - x0, y1 - y0);
-
-  if (pattern === 'curved') {
-    // turn die: 1 or 5 → bottom-left, 2 or 6 → top-left, 3 → top-right, 4 → bottom-right
-    const q = (t - 1) % 4;
-    drawArcs(ctx, v, q >= 2 ? s : 0, q === 1 || q === 2 ? 0 : s, s, band, r * 101.3 + c * 37.7);
-    ctx.restore();
-    p.pop();
+// ---- saved grids (Sanity) -------------------------------------------------
+async function loadGrid(id) {
+  showStatus('Loading grid…', 0);
+  const query = '*[_type == "tileGrid" && _id == $id][0]{columns, rows, cells[]{row, col, bands, turns, gold}}';
+  const url = `https://${SANITY.projectId}.apicdn.sanity.io/${SANITY.apiVersion}/data/query/` +
+    `${SANITY.dataset}?query=${encodeURIComponent(query)}&%24id=${encodeURIComponent(JSON.stringify(id))}`;
+  let grid;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Sanity answered ${res.status}`);
+    grid = checkGrid((await res.json()).result);
+  } catch (e) {
+    console.error(e);
+    showStatus("Couldn't load that grid, so here's a new one.");
+    startGrowing();
     return;
   }
-
-  p.translate(h, h);
-  // turn die: 1 or 5 → bottom-left, 2 or 6 → top-left, 3 → top-right, 4 → bottom-right
-  const phi = ((t - 1) % 4) * HALF_PI + QUARTER_PI;
-  p.rotate(phi);
-
-  // Shared band lattice: every tile draws its bands on one global set of
-  // parallel lines (pitch P) for its angle, measured from the grid's centre,
-  // so bands at the same angle run straight on from cell to cell whatever the
-  // corner.
-  // Local y is the band normal. Lines at φ and φ+180° are the same set, so
-  // the lattice is fixed in the canonical frame (φ mod 360° in [0°, 180°))
-  // and flipped (sign σ) for tiles turned the other way.
-  const W = bandWidth(s);
-  const P = bandSpacing(s);
-  const o = origin || { x: c * s + h, y: r * s + h };
-  const dx = o.x - (c * s + h), dy = o.y - (r * s + h);
-  const oy = -dx * Math.sin(phi) + dy * Math.cos(phi);     // origin along the band normal
-  const sigma = (((phi % TWO_PI) + TWO_PI) % TWO_PI) < PI ? 1 : -1;
-  const base = oy - sigma * W / 2;                          // centre of one lattice band
-  // Cell's reach along the normal (its corner); count bands in from there,
-  // starting with the outermost lattice band that lies fully inside it.
-  const E = h * (Math.abs(Math.cos(phi)) + Math.abs(Math.sin(phi)));
-  const m0 = Math.floor((E - W / 2 - base) / P + 1e-6);
-  // The six lattice bands in the cell, from the corner inward: m0 … m0−5.
-  // Reversed: take them middle-out instead, nearest the cell's centre first.
-  // Where they sit depends on the turn (the lattice is shared across cells),
-  // so sort by actual distance rather than by a fixed slot order; the
-  // distances alternate side to side, so this goes outward one side, then
-  // the other.
-  let order = [0, 1, 2, 3, 4, 5].map(k => m0 - k);
-  if (reverseBands) order.sort((a, b) => Math.abs(base + a * P) - Math.abs(base + b * P));
-  for (let i = 0; i < v; i++)
-    straightBand(ctx, base + order[i] * P, E, W, band, r * 101.3 + c * 37.7 + order[i] * 7.31);
-
-  ctx.restore();
-  p.pop();
+  if (!grid) {
+    showStatus("That grid wasn't found, so here's a new one.");
+    startGrowing();
+    return;
+  }
+  hideStatus();
+  savedGrid = grid;
+  replayGrid();
 }
 
-// ---- face key -------------------------------------------------------------
-const keyLayers = {};
-function drawFaceKey(refresh) {
-  for (let v = 1; v <= 6; v++) {
-    const slot = document.getElementById('face-' + v);
-    if (!slot) continue;
-    const size = 96;
-    if (refresh && keyLayers[v]) { keyLayers[v].clear(); drawTile(v, 1, 1, 0, 0, size, keyLayers[v]); continue; }
-    const pg = createGraphics(size, size);
-    keyLayers[v] = pg;
-    drawTile(v, 1, 1, 0, 0, size, pg);
-    pg.elt.style.display = 'block';
-    pg.elt.style.width = '100%';
-    pg.elt.style.height = 'auto';
-    slot.appendChild(pg.elt);
+// Keep only well-formed cells; null if there's no usable grid.
+function checkGrid(g) {
+  const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  if (!g || !int(g.columns, MIN_CELLS, MAX_CELLS) || !int(g.rows, MIN_CELLS, MAX_CELLS)) return null;
+  const seen = new Set();
+  const cells = (g.cells || []).filter(c => {
+    const ok = c && int(c.row, 1, g.rows) && int(c.col, 1, g.columns) && int(c.bands, 1, 6) &&
+      int(c.turns, 0, 3) && Array.isArray(c.gold) && c.gold.length === 3 && c.gold.every(v => int(v, 0, 255));
+    const key = ok && `${c.row},${c.col}`;
+    if (!ok || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return cells.length ? { columns: g.columns, rows: g.rows, cells } : null;
+}
+
+// Build the saved grid: its tiles swing in one at a time, in the saved
+// order. Cells it doesn't list stay empty.
+function replayGrid() {
+  columns = savedGrid.columns; rows = savedGrid.rows;
+  resetGrid();
+  tileDelays.fill(Infinity);
+  const order = savedGrid.cells.map(t => {
+    const cell = (t.row - 1) * columns + (t.col - 1);
+    tileTurns[cell] = t.turns; tileBands[cell] = t.bands; tileGolds[cell] = t.gold;
+    return cell;
+  });
+  queueTiles(order);
+  startGrid();
+}
+
+// Leaving the saved grid for random ones: drop its id from the address too.
+// (If it never loaded, the id stays, so reloading tries again.)
+function forgetSavedGrid() {
+  if (!savedGrid) return;
+  savedGrid = null;
+  history.replaceState(null, '', location.pathname);
+}
+
+// ---- drawing ----------------------------------------------------------------
+// Each frame redraws only the cells that are swinging, plus any that have
+// just settled; everything else is left as it was drawn. A full redraw
+// (new grid, resize) paints the background and every tile.
+function draw() {
+  if (!tileTurns) { background(D.BACKGROUND_COLOUR); noLoop(); return; }   // still loading
+  const full = fullRedraw;
+  fullRedraw = false;
+  if (full) { background(D.BACKGROUND_COLOUR); drawnSettled.fill(false); }
+
+  const timeSinceStart = millis() - gridStartTime;
+  let allSettled = true;
+
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const cell = row * columns + column;
+      if (tileDelays[cell] === Infinity) continue;   // a cell the saved grid left empty
+      const elapsed = timeSinceStart - tileDelays[cell];
+
+      if (elapsed >= D.swingDuration(oldBands[cell])) hasOldTile[cell] = false;
+      if (elapsed <= 0 && !hasOldTile[cell]) { allSettled = false; continue; }   // not started: empty
+      const swinging = elapsed < D.swingDuration(tileBands[cell]) || hasOldTile[cell];
+      if (swinging) { allSettled = false; drawnSettled[cell] = false; }
+      else if (drawnSettled[cell]) continue;         // already drawn as it is now
+      else drawnSettled[cell] = true;
+
+      const x = offsetX + column * tileSize;
+      const y = offsetY + row * tileSize;
+
+      // clip to the cell, and clear it unless the whole canvas was just cleared
+      drawingContext.save();
+      drawingContext.beginPath();
+      drawingContext.rect(x, y, tileSize, tileSize);
+      drawingContext.clip();
+      if (!full) { noStroke(); fill(D.BACKGROUND_COLOUR); rect(x, y, tileSize, tileSize); }
+      if (hasOldTile[cell]) {
+        const a = D.leavingAngles(elapsed, oldElapsed[cell], oldBands[cell]);
+        drawTileInCell(x, y, oldTurns[cell], oldBands[cell], oldGolds[cell], a);
+      }
+      const a = D.arrivingAngles(elapsed, tileBands[cell]);
+      drawTileInCell(x, y, tileTurns[cell], tileBands[cell], tileGolds[cell], a);
+      drawingContext.restore();
+    }
+  }
+
+  if (allSettled) { noLoop(); gridFilled(); }
+}
+
+// Turn the tile about the cell's centre, then put the origin at its band
+// corner (the bottom-left before turning).
+function drawTileInCell(x, y, turns, numBands, gold, bandAngles) {
+  const half = tileSize / 2;
+  push();
+  translate(x + half, y + half);
+  rotate(D.HALF_PI * turns);
+  translate(-half, half);
+  drawTile(tileSize, numBands, gold, bandAngles);
+  pop();
+}
+
+// Bands fill in from the outside: 1 band is band 6 alone, 6 bands is all of
+// them. The innermost band shown moves first and band 6 last.
+const bandSlot = k => D.MAX_BANDS + 1 - k;
+function drawTile(size, numBands, gold, bandAngles) {
+  for (let k = 1; k <= numBands; k++) {
+    push(); rotate(bandAngles[numBands - k]); drawBand(size, bandSlot(k), D.BAND_COLOUR); pop();
+  }
+  for (let k = 1; k <= numBands; k++) {
+    push(); rotate(bandAngles[numBands - k]); drawGoldCircles(size, bandSlot(k), gold); pop();
   }
 }
 
-// ---- dice overlay ---------------------------------------------------------
-const PIPS = {
-  1: [[0, 0]],
-  2: [[-1, -1], [1, 1]],
-  3: [[-1, -1], [0, 0], [1, 1]],
-  4: [[-1, -1], [1, -1], [-1, 1], [1, 1]],
-  5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]],
-  6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]],
-};
-const DIE_STYLE = {
-  face:   { body: '#FFFFFF', pip: '#1B1B1E', edge: '#1B1B1E' },
-  invert: { body: '#8A8F99', pip: '#FFFFFF', edge: '#FFFFFF' },
-  turn:   { body: '#1B1B1E', pip: '#FFFFFF', edge: '#FFFFFF' },
-};
-function drawDie(v, x, y, s, kind) {
-  if (!PIPS[v]) return;            // empty cell (face 0)
-  const d = s * 0.3, m = s * 0.05, st = DIE_STYLE[kind];
-  push();
-  const right = kind === 'turn' || kind === 'invert';
-  const bottom = kind === 'turn';
-  translate(right ? x + s - m - d / 2 : x + m + d / 2, bottom ? y + s - m - d / 2 : y + m + d / 2);
-  stroke(st.edge);
-  strokeWeight(max(1, s * 0.012));
-  fill(st.body);
-  rect(-d / 2, -d / 2, d, d, d * 0.2);
+function drawBand(size, band, colour) {
+  if (band === 1) {          // a filled quarter-disc in the corner
+    noStroke();
+    fill(colour);
+    const d = 2 * levelRadius(1, size);
+    arc(0, 0, d, d, -D.HALF_PI, 0, PIE);
+    return;
+  }
+  const inner = levelRadius(2 * band - 2, size);
+  const outer = levelRadius(2 * band - 1, size);
+  noFill();
+  stroke(colour);
+  strokeCap(SQUARE);
+  strokeWeight(outer - inner);
+  arc(0, 0, inner + outer, inner + outer, -D.HALF_PI, 0, OPEN);
+}
+
+function drawGoldCircles(size, gap, gold) {
+  const { middle, diameter, angles } = goldGap(gap, size);
   noStroke();
-  fill(st.pip);
-  for (const [px, py] of PIPS[v]) circle(px * d * 0.28, py * d * 0.28, d * 0.18);
-  pop();
+  fill(gold[0], gold[1], gold[2]);
+  for (const a of angles) circle(middle * Math.cos(a), middle * Math.sin(a), diameter);
+}
+
+// ---- input ----------------------------------------------------------------
+const clampCells = n => Math.min(MAX_CELLS, Math.max(MIN_CELLS, n));
+
+// Changing the size makes a new random grid, starting from the size showing,
+// and stops the growing.
+function changeSize(dColumns, dRows) {
+  stopGrowing();             // the viewer has taken over
+  const c = clampCells(columns + dColumns), r = clampCells(rows + dRows);
+  if (c === columns && r === rows) return;
+  columns = c; rows = r;
+  newGrid();
 }
 
 function keyPressed() {
-  // Space: throw the dice · R: roll every cell
-  if (document.activeElement && /^(BUTTON|SELECT|INPUT)$/.test(document.activeElement.tagName) && key === ' ') return;
-  if (key === ' ') { throwDie(); return false; }
-  if (key === 'r' || key === 'R') { rollDice(); return false; }
-}
-</script>
-<script>
-const $ = id => document.getElementById(id);
-const mm = v => v.toFixed(1) + ' mm';
-const CORNER = { 1: 'bottom-left', 2: 'top-left', 3: 'top-right', 4: 'bottom-right' };
-
-function onRolled(d, t, k, n) {
-  const faces = d.flat();
-  const count = arr => [1,2,3,4,5,6].map(f => `${f}:${arr.filter(v => v === f).length}`).join(' ');
-  const empty = faces.filter(v => v === 0).length;
-  $('tally').textContent = `Full rolls ${n} · throws ${throwCount} · ${faces.length} cells` +
-    (empty ? ` · ${empty} empty` : '') + ` · ${k.flat().filter(v => v >= 4).length} inverted · faces ${count(faces)}`;
+  if (keyCode === RIGHT_ARROW) { changeSize(1, 0); return false; }
+  if (keyCode === LEFT_ARROW) { changeSize(-1, 0); return false; }
+  if (keyCode === DOWN_ARROW) { changeSize(0, 1); return false; }
+  if (keyCode === UP_ARROW) { changeSize(0, -1); return false; }
+  if (key === 'r' || key === 'R') { if (savedGrid) replayGrid(); else startGrowing(); return false; }
+  if (key === 'f' || key === 'F') { toggleFullscreen(); return false; }
 }
 
-// =========================================================================
-// DICE TRAY
-// A top-down tray exactly the size of the grid, split into the same N×N
-// cells. Each throw puts the cell dice on the table together:
-//   • FACE die (white)  → picks the cell: the one under its centre when it
-//                         stops. Its face shows bands, not pips: the number
-//                         of bands is the FACE, and the corner they start
-//                         from, as the die lies (nearest quarter turn),
-//                         is the TURN.
-//   • INVERT die (grey) → light (1–3) or dark (4–6) for that same cell; its
-//                         faces show the colour sample, not pips
-// Where the grey die lands doesn't matter, only its number.
-// The dice slide, knock into the walls and each other, and tumble. When the
-// last one stops, the one chosen cell changes and nothing else does.
-// =========================================================================
-const tray = $('tray');
-const tctx = tray.getContext('2d');
-const reduceMotion = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
-const FELT = '#22433A';
-const TRAY_DIE = {
-  face:   { body: '#FAFAF6', pip: '#1B1B1E', edge: 'rgba(0,0,0,0.55)' },
-  invert: { body: '#8A8F99', pip: '#FFFFFF', edge: 'rgba(0,0,0,0.45)' },
-};
-
-let T = 0;              // tray side in CSS px (always equals the grid's)
-let trayN = 0;
-let tdice = [];         // [{ kind, x, y, z, vx, vy, vz, a, w, face, dist, moving }]
-let holding = false;    // dice are in the hand (pointer down)
-let drag = null;        // pointer samples while holding
-let hits = [];          // landings per cell, all dice
-let throwCount = 0;
-let landed = [];        // [{ kind, r, c }] from the last throw
-let raf = 0, lastTime = 0;
-const history = [];
-
-const dieSize = () => (T / N) * 0.5;
-const randFace = (not) => { let f; do { f = 1 + Math.floor(Math.random() * 6); } while (f === not); return f; };
-const kindsOnTable = () => useInvert ? ['face', 'invert'] : ['face'];
-const anyMoving = () => tdice.some(d => d.moving);
-
-function newDie(kind, x, y) {
-  const ds = dieSize();
-  return { kind, x, y, z: ds * 0.9, vx: 0, vy: 0, vz: 0, a: Math.random() * Math.PI * 2, w: 0,
-           face: randFace(), dist: 0, moving: false };
+// Full screen for the whole page; the canvas follows through windowResized().
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (document.documentElement.requestFullscreen)
+    document.documentElement.requestFullscreen().catch(() => showStatus('Full screen not available'));
+  else showStatus('Full screen not available');
 }
 
-function sizeTray() {
-  const s = width;
-  const dpr = window.devicePixelRatio || 1;
-  if (T && s !== T) for (const d of tdice) { d.x *= s / T; d.y *= s / T; }
-  if (trayN !== N) { hits = new Array(N * N).fill(0); landed = []; tdice = []; trayN = N; }
-  T = s;
-  tray.width = Math.round(s * dpr); tray.height = Math.round(s * dpr);
-  tray.style.width = s + 'px'; tray.style.height = s + 'px';
-  $('landing').style.maxWidth = s + 'px';   // long results wrap under the tray
-  tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  drawTray();
+// Click or tap: on a saved grid, build it again; otherwise swap that tile.
+function mousePressed() {
+  if (!tileTurns) return;
+  if (savedGrid) { replayGrid(); return false; }
+  const column = Math.floor((mouseX - offsetX) / tileSize);
+  const row = Math.floor((mouseY - offsetY) / tileSize);
+  if (column < 0 || column >= columns || row < 0 || row >= rows) return;
+  swapTile(row * columns + column, millis() - gridStartTime);
+  loop();
+  return false;
 }
 
-// ---- throwing ----------------------------------------------------------
-function throwDie() {
-  if (anyMoving() || holding) return;
-  const ds = dieSize(), kinds = kindsOnTable();
-  if (reduceMotion) {                       // no animation: they just land
-    tdice = kinds.map(k => {
-      const d = newDie(k, ds + Math.random() * (T - 2 * ds), ds + Math.random() * (T - 2 * ds));
-      d.z = 0; return d;
-    });
-    separate(); land();
-    return;
-  }
-  // all dice leave the hand together from just inside one wall, aimed at a spot
-  const side = Math.floor(Math.random() * 4);
-  const along = T * (0.25 + Math.random() * 0.5);
-  const [x, y] = [[along, ds], [T - ds, along], [along, T - ds], [ds, along]][side];
-  const tx = T * (0.2 + Math.random() * 0.6), ty = T * (0.2 + Math.random() * 0.6);
-  const len = Math.hypot(tx - x, ty - y) || 1;
-  const ux = (tx - x) / len, uy = (ty - y) / len;
-  const speed = T * (1.1 + Math.random() * 1.4);
-  tdice = kinds.map((k, i) => {
-    const off = (i - (kinds.length - 1) / 2) * ds * 1.4;      // side by side across the throw
-    return newDie(k, x - uy * off, y + ux * off);
-  });
-  launchAll(ux * speed, uy * speed);
+function swapTile(cell, startTime) {
+  const elapsed = startTime - tileDelays[cell];
+  hasOldTile[cell] = elapsed > 0;
+  oldTurns[cell] = tileTurns[cell];
+  oldBands[cell] = tileBands[cell];
+  oldGolds[cell] = tileGolds[cell];
+  oldElapsed[cell] = elapsed;
+  randomiseTile(cell);
+  tileDelays[cell] = startTime;
 }
 
-function launchAll(vx, vy) {
-  const ds = dieSize();
-  for (const d of tdice) {
-    const spread = 0.75 + Math.random() * 0.5, turn = (Math.random() - 0.5) * 0.5;
-    const c = Math.cos(turn), s = Math.sin(turn);
-    d.vx = (vx * c - vy * s) * spread; d.vy = (vx * s + vy * c) * spread;
-    d.z = ds * 0.9; d.vz = ds * 5 * (0.6 + Math.random() * 0.6);
-    d.w = (Math.random() - 0.5) * 24; d.face = randFace(); d.dist = 0; d.moving = true;
-  }
-  landed = [];
-  setThrowing(true);
-  startLoop();
+// ---- status line ----------------------------------------------------------
+let statusTimer;
+function showStatus(msg, ms = 4000) {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(statusTimer);
+  if (ms) statusTimer = setTimeout(hideStatus, ms);
 }
-
-function setThrowing(on) { $('throw').disabled = on; $('throw').textContent = on ? 'Rolling…' : 'Throw the dice'; }
-
-// ---- physics -----------------------------------------------------------
-function step(d, dt) {
-  const ds = dieSize();
-  const G = ds * 60;                         // gravity for the bounce height
-  if (d.z > 0 || d.vz > 0) {
-    d.vz -= G * dt; d.z += d.vz * dt;
-    if (d.z <= 0) {
-      d.z = 0;
-      if (-d.vz > ds * 1.2) {
-        d.vz = -d.vz * 0.45;
-        d.face = randFace(d.face);
-        d.w += (Math.random() - 0.5) * 14;
-      } else d.vz = 0;
-    }
-  }
-  d.x += d.vx * dt; d.y += d.vy * dt; d.a += d.w * dt;
-
-  // walls
-  const r = ds * 0.62;
-  const hitWall = (pos, vel, lo, hi) => {
-    if (pos < lo) return [lo, -vel * 0.6, true];
-    if (pos > hi) return [hi, -vel * 0.6, true];
-    return [pos, vel, false];
-  };
-  let hx, hy;
-  [d.x, d.vx, hx] = hitWall(d.x, d.vx, r, T - r);
-  [d.y, d.vy, hy] = hitWall(d.y, d.vy, r, T - r);
-  if (hx || hy) {
-    d.w += (Math.random() - 0.5) * 18;
-    if (Math.hypot(d.vx, d.vy) > T * 0.25) d.face = randFace(d.face);
-  }
-
-  // friction while touching the felt: rolling drag plus a steady slow-down
-  const speed = Math.hypot(d.vx, d.vy);
-  if (d.z === 0 && speed > 0) {
-    const decel = T * 0.9 + speed * 1.6;
-    const ns = Math.max(0, speed - decel * dt);
-    d.vx *= ns / speed; d.vy *= ns / speed;
-    d.dist += ns * dt;
-    if (ns > T * 0.35 && d.dist > ds * 1.3) { d.dist = 0; d.face = randFace(d.face); }
-  }
-  if (d.z === 0) {
-    const ws = Math.abs(d.w), nw = Math.max(0, ws - (2 + ws * 3.5) * dt);
-    d.w = ws ? d.w * nw / ws : 0;
-  }
-}
-
-// Dice knock into each other: treat each as a disc and bounce them apart.
-// A settled die that gets hit starts moving again.
-function collide() {
-  const minD = dieSize() * 1.15;
-  for (let i = 0; i < tdice.length; i++)
-    for (let j = i + 1; j < tdice.length; j++) {
-      const a = tdice[i], b = tdice[j];
-      const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
-      if (dist >= minD || dist === 0) continue;
-      const nx = dx / dist, ny = dy / dist, push = (minD - dist) / 2;
-      a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
-      const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-      if (rel < 0) {
-        const j2 = -rel * 0.85;               // fairly bouncy, like bone on bone
-        a.vx -= nx * j2; a.vy -= ny * j2; b.vx += nx * j2; b.vy += ny * j2;
-        a.w += (Math.random() - 0.5) * 10; b.w += (Math.random() - 0.5) * 10;
-        if (j2 > T * 0.3) { a.face = randFace(a.face); b.face = randFace(b.face); }
-        a.moving = b.moving = true;
-      }
-    }
-}
-
-// Push resting dice apart so none overlap (used when there is no animation)
-function separate() {
-  for (let k = 0; k < 20; k++) {
-    collide();
-    const r = dieSize() * 0.62;
-    for (const d of tdice) { d.vx = d.vy = d.w = 0; d.x = Math.min(T - r, Math.max(r, d.x)); d.y = Math.min(T - r, Math.max(r, d.y)); }
-  }
-  for (const d of tdice) d.moving = false;
-}
-
-function settleCheck(d) {
-  if (d.moving && d.z === 0 && d.vz === 0 && Math.hypot(d.vx, d.vy) < 4 && Math.abs(d.w) < 0.4) {
-    d.vx = d.vy = d.w = 0;
-    d.moving = false;
-  }
-}
-
-// ---- landing: each die updates one setting of one cell -------------------
-function cellOf(d) {
-  const cell = T / N;
-  return { c: Math.min(N - 1, Math.max(0, Math.floor(d.x / cell))),
-           r: Math.min(N - 1, Math.max(0, Math.floor(d.y / cell))) };
-}
-
-function land() {
-  // Only the FACE die's position matters: it picks the cell. The other dice
-  // are read for their numbers and all apply to that same cell.
-  const faceDie = tdice.find(d => d.kind === 'face');
-  const { r, c } = cellOf(faceDie);
-  hits[r * N + c]++;
-  landed = [{ r, c }];
-  // The die's nearest quarter turn is the TURN: the bands' start corner is
-  // bottom-left at 0°, and each quarter turn clockwise moves it on one corner
-  // (1 BL, 2 TL, 3 TR, 4 BR). How crooked it lies doesn't matter.
-  const deg = faceDie.a * 180 / Math.PI;
-  const q = Math.round(deg / 90);
-  const turn = (((q % 4) + 4) % 4) + 1;
-  const changes = [{ r, c, kind: 'face', value: faceDie.face, turn }];
-  const parts = [`face ${faceDie.face}, from ${CORNER[turn]}`];
-  // Flip on each hit: a cell that already has bands swaps light ↔ dark.
-  // An empty cell takes the opposite colour to the last cell a throw changed
-  // (light if there hasn't been one since the grid was cleared or rolled).
-  if (colourMode === 'flip') {
-    const empty = dice[r][c] === 0;
-    const from = empty ? lastInvert : inverts[r][c];
-    const value = from === null ? 1 : from >= 4 ? 1 : 4;
-    changes.push({ r, c, kind: 'invert', value });
-    parts.push(`${empty ? 'opposite of last' : 'flip'} → ${value >= 4 ? 'dark' : 'light'}`);
-  }
-  for (const d of tdice) {
-    if (d.kind === 'invert') {
-      changes.push({ r, c, kind: 'invert', value: d.face });
-      parts.push(`invert ${d.face} (${d.face >= 4 ? 'dark' : 'light'})`);
-    }
-  }
-  throwCount++;
-  applyThrow(changes);
-  lastInvert = inverts[r][c];
-  const msg = `Throw ${throwCount} → row ${r + 1}, col ${c + 1} · ` + parts.join(' · ');
-  $('landing').textContent = msg;
-  history.unshift(msg);
-  history.length = Math.min(history.length, 8);
-  $('log').innerHTML = history.slice(1).map(m => `<li>${m}</li>`).join('');
-  onRolled(dice, turns, inverts, rollCount);
-  setThrowing(false);
-  drawTray();
-}
-
-// ---- animation loop ----------------------------------------------------
-function startLoop() {
-  if (raf) return;
-  lastTime = performance.now();
-  raf = requestAnimationFrame(tick);
-}
-function tick(now) {
-  const dt = Math.min(1 / 30, (now - lastTime) / 1000);
-  lastTime = now;
-  if (anyMoving()) {
-    // sub-steps keep fast throws from skipping through walls and each other
-    for (let k = 0; k < 3; k++) {
-      for (const d of tdice) if (d.moving) step(d, dt / 3);
-      collide();
-      for (const d of tdice) settleCheck(d);
-    }
-    if (!anyMoving()) land();
-  }
-  drawTray();
-  raf = (anyMoving() || holding) ? requestAnimationFrame(tick) : 0;
-}
-
-// ---- drawing the tray --------------------------------------------------
-function roundRectPath(ctx, x, y, w, h, rad) {
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rad);
-  ctx.arcTo(x + w, y + h, x, y + h, rad);
-  ctx.arcTo(x, y + h, x, y, rad);
-  ctx.arcTo(x, y, x + w, y, rad);
-  ctx.closePath();
-}
-
-function drawTray() {
-  if (!T) return;
-  const ctx = tctx, cell = T / N;
-  const resting = tdice.length && !anyMoving() && !holding;
-  ctx.clearRect(0, 0, T, T);
-  ctx.fillStyle = FELT;
-  ctx.fillRect(0, 0, T, T);
-
-  // the cells the last throw landed in
-  if (resting)
-    for (const l of landed) {
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.fillRect(l.c * cell, l.r * cell, cell, cell);
-    }
-
-  // cell lines, matching the grid
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let i = 1; i < N; i++) {
-    const p = Math.round(i * cell) + 0.5;
-    ctx.moveTo(p, 0); ctx.lineTo(p, T);
-    ctx.moveTo(0, p); ctx.lineTo(T, p);
-  }
-  ctx.stroke();
-
-  // landings per cell
-  ctx.fillStyle = 'rgba(255,255,255,0.45)';
-  ctx.font = `${Math.max(9, cell * 0.13)}px "JetBrains Mono", ui-monospace, monospace`;
-  ctx.textBaseline = 'top';
-  for (let r = 0; r < N; r++)
-    for (let c = 0; c < N; c++)
-      if (hits[r * N + c]) ctx.fillText(hits[r * N + c], c * cell + 5, r * cell + 4);
-
-  // tray wall
-  ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 4;
-  ctx.strokeRect(2, 2, T - 4, T - 4);
-
-  // lower dice first, so a die in the air is drawn over the others
-  for (const d of [...tdice].sort((a, b) => a.z - b.z)) drawTrayDie(d);
-
-  if (!tdice.length) {
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    ctx.font = `500 ${Math.max(12, T * 0.03)}px Inter, system-ui, sans-serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('Press Space, or drag here to flick the dice', T / 2, T / 2);
-    ctx.textAlign = 'start';
-  }
-}
-
-function drawTrayDie(d) {
-  const ctx = tctx, ds = dieSize(), h = ds / 2, st = TRAY_DIE[d.kind];
-  const lift = d.z / ds;                       // 0 on the felt
-  const sc = 1 + lift * 0.18;
-  ctx.save();
-  // shadow, pushed away as the die rises
-  ctx.save();
-  ctx.translate(d.x + ds * 0.08 + d.z * 0.35, d.y + ds * 0.1 + d.z * 0.35);
-  ctx.rotate(d.a);
-  ctx.fillStyle = `rgba(0,0,0,${0.38 - Math.min(0.2, lift * 0.08)})`;
-  roundRectPath(ctx, -h, -h, ds, ds, ds * 0.2);
-  ctx.fill();
-  ctx.restore();
-
-  ctx.translate(d.x, d.y);
-  ctx.scale(sc, sc);
-  ctx.rotate(d.a);
-  roundRectPath(ctx, -h, -h, ds, ds, ds * 0.2);
-  ctx.fillStyle = st.body;
-  ctx.fill();
-  ctx.strokeStyle = st.edge; ctx.lineWidth = 1;
-  roundRectPath(ctx, -h, -h, ds, ds, ds * 0.2);
-  ctx.stroke();
-  if (d.kind === 'face') drawBandFace(ctx, d.face, ds);
-  else drawInvertFace(ctx, d.face, ds);
-  ctx.restore();
-}
-
-// The FACE die shows bands instead of pips: a small copy of the tile it will
-// make, printed on its top face. Same geometry as drawTile with turn 1 (bands
-// stack from the face's bottom-left corner), so as the die turns, the start
-// corner turns with it, and the face it settles on is the tile the cell gets.
-function drawBandFace(ctx, v, ds) {
-  const s = ds * 0.86, hs = s / 2;
-  ctx.save();
-  ctx.beginPath(); ctx.rect(-hs, -hs, s, s); ctx.clip();
-  ctx.fillStyle = PAPER; ctx.fillRect(-hs, -hs, s, s);
-  if (pattern === 'curved') {
-    ctx.translate(-hs, -hs);
-    drawArcs(ctx, v, 0, s, s, INK);              // from the face's bottom-left corner
-  } else {
-    ctx.rotate(Math.PI / 4);
-    const D = s * Math.SQRT1_2, P = (s * Math.SQRT2) / 6, W = P * bandRatio;
-    for (let i = 0; i < v; i++) {
-      const k = straightSlot(i);
-      straightBand(ctx, D - k * P - W / 2, D, W, INK, k * 7.31);
-    }
-  }
-  ctx.restore();
-  ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 0.75;
-  ctx.strokeRect(-hs, -hs, s, s);
-}
-
-// The INVERT die shows its result instead of pips: a colour sample of the
-// tile, ground plus one band. Faces 1–3 are light ground with a dark band,
-// faces 4–6 dark ground with a light band, so it flips as it tumbles.
-function drawInvertFace(ctx, v, ds) {
-  const s = ds * 0.86, hs = s / 2, dark = v >= 4;
-  const ground = dark ? INK : PAPER, band = dark ? PAPER : INK;
-  ctx.save();
-  ctx.beginPath(); ctx.rect(-hs, -hs, s, s); ctx.clip();
-  ctx.fillStyle = ground; ctx.fillRect(-hs, -hs, s, s);
-  ctx.rotate(Math.PI / 4);
-  const W = ((s * Math.SQRT2) / 6) * bandRatio;      // same band width as a tile
-  straightBand(ctx, 0, s * Math.SQRT1_2, W, band, 3);
-  ctx.restore();
-  ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 0.75;
-  ctx.strokeRect(-hs, -hs, s, s);
-}
-
-// ---- grab and flick ----------------------------------------------------
-// Press in the tray to scoop up all the dice, move to shake them, and let go
-// with a flick to throw. A tap just drops them with a small random toss.
-function trayPoint(e) {
-  const b = tray.getBoundingClientRect();
-  return { x: e.clientX - b.left, y: e.clientY - b.top, t: performance.now() };
-}
-function placeInHand(p) {
-  const ds = dieSize(), r = ds * 0.62, n = tdice.length;
-  tdice.forEach((d, i) => {
-    const ang = (i / n) * Math.PI * 2 + 0.6, rad = n > 1 ? ds * 0.75 : 0;
-    d.x = Math.min(T - r, Math.max(r, p.x + Math.cos(ang) * rad));
-    d.y = Math.min(T - r, Math.max(r, p.y + Math.sin(ang) * rad));
-  });
-}
-tray.addEventListener('pointerdown', e => {
-  if (anyMoving()) return;
-  const p = trayPoint(e);
-  tray.setPointerCapture(e.pointerId);
-  drag = [p];
-  holding = true;
-  tdice = kindsOnTable().map(k => newDie(k, p.x, p.y));
-  placeInHand(p);
-  landed = [];
-  startLoop();
-});
-tray.addEventListener('pointermove', e => {
-  if (!holding) return;
-  const p = trayPoint(e);
-  drag.push(p); if (drag.length > 8) drag.shift();
-  placeInHand(p);
-  for (const d of tdice) { d.a += 0.05; if (Math.random() < 0.2) d.face = randFace(d.face); }  // shaking
-});
-function release() {
-  if (!holding) return;
-  const now = performance.now();
-  const recent = drag.filter(p => now - p.t < 110);
-  let vx = 0, vy = 0;
-  if (recent.length >= 2) {
-    const a = recent[0], b = recent[recent.length - 1], dt = Math.max(0.016, (b.t - a.t) / 1000);
-    vx = (b.x - a.x) / dt; vy = (b.y - a.y) / dt;
-  }
-  const sp = Math.hypot(vx, vy), max = T * 3.2;
-  if (sp > max) { vx *= max / sp; vy *= max / sp; }
-  if (sp < T * 0.3) {                         // just a tap: a small random toss
-    const ang = Math.random() * Math.PI * 2, s = T * (0.4 + Math.random() * 0.6);
-    vx = Math.cos(ang) * s; vy = Math.sin(ang) * s;
-  }
-  drag = null;
-  holding = false;
-  launchAll(vx, vy);
-}
-tray.addEventListener('pointerup', release);
-tray.addEventListener('pointercancel', release);
-tray.addEventListener('keydown', e => {
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); throwDie(); }
-});
-
-// =========================================================================
-// page wiring
-// =========================================================================
-function onResized() {
-  sizeTray();
-  $('f-pitch').textContent = mm(BAND_PITCH_MM);
-  $('f-tile').textContent = mm(cellMm());
-  $('f-grid').textContent = mm(gridMm());
-}
-
-$('throw').addEventListener('click', () => throwDie());
-$('roll').addEventListener('click', () => rollDice());
-$('clear').addEventListener('click', () => clearGrid());
-$('size').addEventListener('change', e => setGridSize(+e.target.value));
-$('show').addEventListener('change', e => setShowDice(e.target.checked));
-$('colour-mode').addEventListener('change', e => setColourMode(e.target.value));
-$('line-style').addEventListener('change', e => setLineStyle(e.target.value));
-$('reverse').addEventListener('change', e => setReverse(e.target.checked));
-$('pattern').addEventListener('change', e => setPattern(e.target.value));
+function hideStatus() { document.getElementById('status').classList.remove('show'); }
 </script>
 </body>
 </html>

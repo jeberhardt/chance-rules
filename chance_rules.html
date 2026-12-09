@@ -248,7 +248,7 @@ function drawTile(size, numBands, gold, bandAngles) {
   }
 }
 
-// Reverse bands (from index.html): a tile's bands count in from the far
+// Reverse bands (from index-test.html): a tile's bands count in from the far
 // side instead of out from the corner. A 1 is then the outermost, thinnest
 // band (band 6, with gap 6's single gold circle), and a 6 fills in down to
 // the quarter-disc in the corner. The k-th band also moves k-th, so a
@@ -372,7 +372,7 @@ document.getElementById('fewer-cols').addEventListener('click', () => changeColu
 document.getElementById('more-rows').addEventListener('click', () => changeRows(1));
 document.getElementById('fewer-rows').addEventListener('click', () => changeRows(-1));
 document.getElementById('save').addEventListener('click', () => requestSave());
-// Applies to every tile straight away, moving or settled, as in index.html.
+// Applies to every tile straight away, moving or settled, as in index-test.html.
 document.getElementById('reverse').addEventListener('change', e => { reverseBands = e.target.checked; redraw(); });
 </script>
 </body>
