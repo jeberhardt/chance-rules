@@ -3,3 +3,5 @@
 dicecam/data/
 .venv/
 __pycache__/
+.vercel
+.env*

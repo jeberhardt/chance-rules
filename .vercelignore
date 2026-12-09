@@ -1,0 +1,6 @@
+# The Vercel CLI uploads this folder as it is on disk and does not read
+# .gitignore. Publish only the site; everything else stays local
+# (dicecam/data/sanity.json holds the Sanity write token).
+/*
+!/index.html
+!/dice-tiles-design.js

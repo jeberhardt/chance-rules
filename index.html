@@ -41,8 +41,9 @@ canvas { display: block; touch-action: manipulation; }
 // before it has finished. A new grid fills its cells in a random order; a
 // saved grid in the order it was first filled.
 //
-// Keys:  ← / →   one fewer / one more column (a new grid; stops the growing)
-//        ↑ / ↓   one fewer / one more row (a new grid; stops the growing)
+// Keys:  ← / →   one fewer / one more column (a new grid; growing carries on
+//                from that size once it has filled)
+//        ↑ / ↓   one fewer / one more row (the same)
 //        R       start growing again from 1 × 1, or build the saved grid again
 //        F       full screen on / off (Esc also leaves)
 // Click or tap a tile to give it new random values; on a saved grid, a tap
@@ -369,12 +370,15 @@ function drawGoldCircles(size, gap, gold) {
 const clampCells = n => Math.min(MAX_CELLS, Math.max(MIN_CELLS, n));
 
 // Changing the size makes a new random grid, starting from the size showing,
-// and stops the growing.
+// and growing carries on from it: 10 s after it has filled, the next step
+// (even if growing had stopped, or a saved grid was showing).
 function changeSize(dColumns, dRows) {
-  stopGrowing();             // the viewer has taken over
   const c = clampCells(columns + dColumns), r = clampCells(rows + dRows);
   if (c === columns && r === rows) return;
   columns = c; rows = r;
+  clearTimeout(growTimer);   // the wait was for the grid before
+  growTimer = null;
+  growing = true;
   newGrid();
 }
 
