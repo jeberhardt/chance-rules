@@ -339,6 +339,7 @@ class DiceCam:
     def run(self):
         period = 1.0 / max(1, self.cfg["fps"])
         last_status = 0
+        self.last_frame = time.time()
         while True:
             t0 = time.time()
             try:
@@ -347,6 +348,7 @@ class DiceCam:
                 self._status("error", f"Camera: {e}")
                 time.sleep(1)
                 continue
+            self.last_frame = time.time()
             with self.lock:
                 self.raw = frame
             # read once: /setup can clear these from another thread mid-frame
@@ -843,6 +845,21 @@ def make_handler(app, bus):
     return H
 
 
+CAMERA_STALL_S = 10     # no frame for this long: the camera has hung
+
+
+def watchdog(app):
+    """The Pi camera can hang ("Camera frontend has timed out"), and then
+    capture_array() never returns. Exit with an error so systemd starts the
+    server again, which reopens the camera."""
+    while True:
+        time.sleep(2)
+        stalled = time.time() - getattr(app, "last_frame", time.time())
+        if stalled > CAMERA_STALL_S:
+            print(f"No camera frame for {stalled:.0f} s: exiting so the service restarts the camera.", flush=True)
+            os._exit(1)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8000)
@@ -866,6 +883,8 @@ def main():
     bus = Broadcaster()
     app = DiceCam(cfg, src, bus)
     threading.Thread(target=app.run, daemon=True).start()
+    if isinstance(src, PiCamera):
+        threading.Thread(target=watchdog, args=(app,), daemon=True).start()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(app, bus))
     srv.daemon_threads = True
     print(f"Dice camera on http://localhost:{a.port}/  (setup: /setup; project pages by file name, "

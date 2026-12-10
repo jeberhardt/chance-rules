@@ -100,6 +100,24 @@ If you run your servers with **dicectl**, use `./install.sh --no-service` and
 set dicectl's HTTP command to `python3 server.py` in this folder, so the two
 don't both try to use port 8000.
 
+### Reaching it from the internet (ngrok)
+
+ngrok can serve port 8000 at a fixed address that stays the same after every
+restart. Install ngrok and sign it in (`ngrok config add-authtoken <token>`),
+claim your free static domain at
+[dashboard.ngrok.com/domains](https://dashboard.ngrok.com/domains), then:
+
+```bash
+./install.sh --ngrok <your-domain>.ngrok-free.app
+```
+
+It tunnels to the port the installed dicecam service uses (`--port`, else
+8000); add the port after the domain to choose another. That installs
+`dicecam-ngrok.service`, which starts the tunnel at boot and
+restarts it if it drops. Logs: `journalctl -u dicecam-ngrok -f`.
+To have the QR codes point there too, set `"share_base":
+"https://<your-domain>.ngrok-free.app/tiles"` in `data/sanity.json`.
+
 ## First-time setup (about 15 minutes, plus throwing)
 
 Open **http://localhost:8000/setup** on the Pi. A phone or laptop on the same
