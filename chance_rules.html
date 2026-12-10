@@ -45,7 +45,7 @@ label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted)
 <div class="wrap">
   <header>
     <h1>Chance Rules · dice tiles</h1>
-    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave).</p>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8000/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's face and band corner.</p>
   </header>
 
   <figure>
@@ -68,6 +68,7 @@ label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted)
     <label for="reverse"><input id="reverse" type="checkbox" checked autocomplete="off"> Reverse bands</label>
     <button class="ghost" id="save" type="button">Save PNG</button>
     <span class="mono" id="status" aria-live="polite"></span>
+    <span class="mono" id="camera" hidden></span>
   </div>
 
   <p class="credit">Based on dice_tiles by Stephen (sspboyd), ported to p5.js. See <code>design/dice_tiles/LICENSE.md</code>.</p>
@@ -295,7 +296,8 @@ function cellPressed() {
 // The current tile becomes the old one (if it was showing) and swings out
 // while a new random tile swings in, starting now. Clicking again mid-swap
 // drops the tile already on its way out; that is intended (SPEC section 10).
-function swapTile(cell, startTime) {
+// A throw of the real die passes the bands and turns it read; gold stays random.
+function swapTile(cell, startTime, die) {
   const elapsed = startTime - tileDelays[cell];
   const showing = elapsed > 0;
   hasOldTile[cell] = showing;
@@ -304,6 +306,7 @@ function swapTile(cell, startTime) {
   oldGolds[cell] = tileGolds[cell];
   oldElapsed[cell] = elapsed;
   randomiseTile(cell);
+  if (die) { tileBands[cell] = die.bands; tileTurns[cell] = die.turns; }
   tileDelays[cell] = startTime;
 }
 
@@ -374,6 +377,55 @@ document.getElementById('fewer-rows').addEventListener('click', () => changeRows
 document.getElementById('save').addEventListener('click', () => requestSave());
 // Applies to every tile straight away, moving or settled, as in index-test.html.
 document.getElementById('reverse').addEventListener('change', e => { reverseBands = e.target.checked; redraw(); });
+
+// ---- the dice camera ------------------------------------------------------
+// Served by the dice camera (dicecam/server.py, e.g.
+// http://localhost:8000/chance_rules.html), the page listens to its /events
+// stream. Each throw swings the tile under the die over to the die's face (its
+// number of bands) and its band corner. The cell comes from where the die
+// lies across the tray (x, y from 0 to 1) on this page's columns × rows, not
+// from the camera's own grid setting. Served anywhere else, /events isn't
+// there: the stream fails once and the page carries on without the camera.
+let lastCameraThrow = '';
+
+function cameraThrow(t) {
+  const w = t.white;
+  if (!tileBands || !w) return;
+  const column = Math.min(columns - 1, Math.max(0, Math.floor(w.x * columns)));
+  const row = Math.min(rows - 1, Math.max(0, Math.floor(w.y * rows)));
+  const bands = Math.min(D.MAX_BANDS, Math.max(1, w.face));
+  // camera turn 1–4 is the bands' corner: bottom-left, top-left, top-right,
+  // bottom-right; here that is 0–3 quarter turns clockwise from bottom-left
+  const turns = ((w.turn - 1) % 4 + 4) % 4;
+  swapTile(row * columns + column, millis() - gridStartTime, { bands, turns });
+  loop();
+  lastCameraThrow = `Dice camera: throw ${t.n} → row ${row + 1}, col ${column + 1}, ${bands} band${bands === 1 ? '' : 's'} from ${w.corner}`;
+  setCamera(lastCameraThrow);
+}
+
+function setCamera(msg) {
+  const el = document.getElementById('camera');
+  el.hidden = false;
+  el.textContent = msg;
+}
+
+function connectCamera() {
+  if (!/^https?:$/.test(location.protocol) || !window.EventSource) return;
+  const es = new EventSource('/events');
+  let opened = false;
+  es.onopen = () => { opened = true; };
+  es.onerror = () => {
+    if (!opened) { es.close(); return; }      // no dice camera here
+    setCamera('Lost contact with the dice camera. Retrying…');
+  };
+  es.addEventListener('status', e => {
+    const s = JSON.parse(e.data);
+    // "done" repeats until the die is picked up: keep this page's own line
+    setCamera(s.state === 'done' && lastCameraThrow ? lastCameraThrow : s.message);
+  });
+  es.addEventListener('throw', e => cameraThrow(JSON.parse(e.data)));
+}
+connectCamera();
 </script>
 </body>
 </html>

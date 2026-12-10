@@ -16,6 +16,15 @@ setup (`/setup`), it serves every page in the project folder by its file name,
 such as `http://localhost:8000/chance_rules.html`. If the camera can't be
 opened, the pages are still served and `/setup` says what went wrong.
 
+`/log` lists the last 16 throws, newest first, and adds new ones as they land.
+The server keeps only those 16 (`/api/throws` gives them as JSON), so the list
+never grows.
+
+Pages get each throw from the `/events` stream (Server-Sent Events). The camera
+grid (`/`) and `chance_rules.html` both listen to it. `chance_rules.html` swings
+the tile under the die to the die's face and band corner, picking the cell from
+where the die lies on its own columns × rows.
+
 ## What it reads
 
 One **white** die with band stickers.

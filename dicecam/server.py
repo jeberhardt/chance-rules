@@ -12,6 +12,7 @@ A Pi camera looks straight down at the real dice tray. This program:
 It is the project's one server. It serves:
     http://localhost:8000/                  the camera grid (kiosk: /#kiosk)
     http://localhost:8000/setup             calibrate + train
+    http://localhost:8000/log               the last 16 throws, as they come in
     http://localhost:8000/tiles             the dice tiles (√2), from ../chance_rules_ratio.html
     http://localhost:8000/chance_rules.html and every other page in the project
                                             folder, by its file name
@@ -35,7 +36,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections import Counter
+from collections import Counter, deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
@@ -57,6 +58,7 @@ ROOT_FILES = {"/tiles": "chance_rules_ratio.html", "/chance_rules_ratio.html": "
 SAMPLES = os.path.join(DATA, "samples")
 CONFIG = os.path.join(DATA, "config.json")
 SANITY_FILE = os.path.join(DATA, "sanity.json")   # holds the write token: never served
+RECENT_THROWS = 16                    # throws kept for /log; older ones are dropped
 
 DEFAULTS = {
     "corners": None,        # tray's inner corners in the camera picture: TL, TR, BR, BL
@@ -269,6 +271,7 @@ class DiceCam:
         self.tracker = Tracker()
         self.status = {"state": "starting", "message": "Starting the camera…", "dice": []}
         self.throws = 0
+        self.recent = deque(maxlen=RECENT_THROWS)   # the latest throws, oldest first, for /log
         self.pending = {}         # captured crops waiting for a label
         bg = os.path.join(DATA, "background.png")
         if os.path.exists(bg):
@@ -390,9 +393,7 @@ class DiceCam:
             self._status("unsure", problem)
             return
         self.tracker.mark_reported(dice)
-        self.throws += 1
-        result["n"] = self.throws
-        self.bus.send("throw", result)
+        self.report_throw(result)
         w = result["white"]
         self._status("done", f"Throw {self.throws}: face {w['face']}, row {w['row']} col {w['col']}, "
                              f"angle {w['angle']:.0f}° (bands from {w['corner']}, lean {w['lean']:+.1f}°)")
@@ -435,6 +436,20 @@ class DiceCam:
                           "angle": (k * 90 + lean) % 360,
                           "row": row + 1, "col": col + 1, "cell": row * n + col + 1, "grid": n,
                           "x": x, "y": y, "conf": p}}, None
+
+    def report_throw(self, result):
+        """Numbers and times the throw, keeps it for /log and sends it to the pages."""
+        with self.lock:
+            self.throws += 1
+            result["n"] = self.throws
+            result["time"] = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+            self.recent.append(result)
+        self.bus.send("throw", result)
+
+    def recent_throws(self):
+        """The kept throws, newest first."""
+        with self.lock:
+            return list(reversed(self.recent))
 
     def _status(self, state, message):
         self.status = {"state": state, "message": message}
@@ -704,6 +719,10 @@ def make_handler(app, bus):
                 return self._file("index.html")
             if u.path in ("/setup", "/setup.html"):
                 return self._file("setup.html")
+            if u.path in ("/log", "/log.html"):
+                return self._file("log.html")
+            if u.path == "/api/throws":
+                return self._json({"throws": app.recent_throws(), "keep": RECENT_THROWS})
             if u.path in ROOT_FILES:
                 name = ROOT_FILES[u.path]
                 try:
