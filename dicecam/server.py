@@ -77,6 +77,9 @@ DEFAULTS = {
     "lens_hfov_deg": 66,           # Camera Module 3 standard lens, whole sensor (wide lens: 102)
     "floor_depth_mm": 0.0,         # how far the felt lies below where the corners were tapped (the rim)
     "grid": 4,                     # the tray's floor is read as grid x grid cells; row 1, col 1 is top-left
+    # pages served from elsewhere that may read /events: "*" for any, or a list
+    # such as ["http://studio.local:3000"]
+    "events_origins": "*",
 }
 
 
@@ -780,10 +783,24 @@ def make_handler(app, bus):
             with open(os.path.join(STATIC, name), "rb") as f:
                 self._send(200, f.read(), "text/html; charset=utf-8")
 
+        def _allow_origin(self):
+            """CORS for /events: lets a page served from another origin read the stream."""
+            allowed = app.cfg.get("events_origins", "*")
+            if allowed == "*":
+                self.send_header("Access-Control-Allow-Origin", "*")
+                return
+            if isinstance(allowed, str):     # one origin given on its own
+                allowed = [allowed]
+            origin = self.headers.get("Origin")
+            if origin and origin in allowed:
+                self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+
         def _events(self):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
+            self._allow_origin()
             self.end_headers()
             q = bus.add()
             try:

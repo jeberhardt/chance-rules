@@ -25,6 +25,15 @@ grid (`/`) and `chance_rules.html` both listen to it. `chance_rules.html` swings
 the tile under the die to the die's face and band corner, picking the cell from
 where the die lies on its own columns × rows.
 
+A page served from another server can read `/events` too, using the full
+address: `new EventSource('http://<pi>:8000/events')`. Any origin is allowed by
+default. To allow only some, set `events_origins` in `data/config.json` to a
+list such as `["http://studio.local:3000"]`. A page served over HTTPS (such as
+the Vercel deploy) can't connect to the Pi's plain `http://` address, because
+browsers block that. It has to use the HTTPS address of the ngrok tunnel (see
+below) instead. With the tunnel, anyone on the internet can read the stream, and
+the default lets any website's page read it too.
+
 ## What it reads
 
 One **white** die with band stickers.
