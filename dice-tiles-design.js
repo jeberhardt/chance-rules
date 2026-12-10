@@ -39,9 +39,11 @@
 
   // ---- gold circles ------------------------------------------------------
 
-  // Six circles in gap 1, one fewer in each gap after it.
+  // One circle in gap 1 (next to the corner), one more in each gap out, so
+  // the outermost gap (6) has six: 6 down to 1 from outer to inner. This is
+  // the reverse of design.pde and SPEC.md, which put six in gap 1.
   function goldCircleCount(gap) {
-    return MAX_BANDS + 1 - gap;
+    return gap;
   }
 
   // -HALF_PI is straight up (the tile's left edge), 0 straight right.

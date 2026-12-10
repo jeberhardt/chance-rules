@@ -81,7 +81,7 @@ body.throws-open { padding-left: var(--panel-w); }
 <div class="wrap">
   <header>
     <h1>Chance Rules · dice tiles</h1>
-    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away).</p>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them: six in the outermost gap, down to one next to the corner. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with its six small gold circles, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with a single gold circle beside it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away).</p>
   </header>
 
   <figure>
@@ -292,7 +292,7 @@ function drawTile(size, numBands, gold, bandAngles, outside) {
 
 // Reverse bands (from index-test.html): a tile's bands count in from the far
 // side instead of out from the corner. A 1 is then the outermost, thinnest
-// band (band 6, with gap 6's single gold circle), and a 6 fills in down to
+// band (band 6, with gap 6's six small gold circles), and a 6 fills in down to
 // the quarter-disc in the corner. The k-th band also moves k-th, so a
 // reversed tile swings in from the outside in. A camera tile (outside) is
 // always drawn this way.
