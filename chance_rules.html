@@ -427,7 +427,7 @@ document.getElementById('reverse').addEventListener('change', e => { reverseBand
 // Served by the dice camera (dicecam/server.py, e.g.
 // http://localhost:8181/chance_rules.html), the page listens to its /events
 // stream. Each throw swings the tile under the die (flipped both ways, see
-// CAMERA_FLIP_X/Y) over to its band corner and
+// CAMERA_FLIP_X/Y) over to its band corner (flipped the same way) and
 // a number of bands that counts down from the face: 7 − face, so a 6 is one
 // band, the outermost, and a 1 is all six. Its bands always count in from the
 // outside, ticked or not. The cell comes from where the die
@@ -438,9 +438,18 @@ let lastCameraThrow = '';
 
 // The screen hangs right above the tray, mirrored: the tray's left is the
 // screen's right and the tray's top is the screen's bottom. So the camera's
-// position is flipped both ways before it picks a cell.
+// position is flipped both ways before it picks a cell, and the die's band
+// corner is flipped the same way.
 const CAMERA_FLIP_X = true;    // tray left ↔ screen right
 const CAMERA_FLIP_Y = true;    // tray top ↔ screen bottom
+
+// Quarter turns clockwise from bottom-left, as the tiles use them.
+const CORNERS = ['bottom-left', 'top-left', 'top-right', 'bottom-right'];
+function flipTurns(turns) {
+  if (CAMERA_FLIP_X) turns = 3 - turns;    // bottom-left ↔ bottom-right, top-left ↔ top-right
+  if (CAMERA_FLIP_Y) turns = turns ^ 1;    // bottom-left ↔ top-left, top-right ↔ bottom-right
+  return turns;
+}
 
 function cameraThrow(t) {
   const w = t.white;
@@ -452,13 +461,15 @@ function cameraThrow(t) {
   const face = Math.min(D.MAX_BANDS, Math.max(1, w.face));
   const bands = D.MAX_BANDS + 1 - face;      // counts down: 6 → 1 band, 1 → 6
   // camera turn 1–4 is the bands' corner: bottom-left, top-left, top-right,
-  // bottom-right; here that is 0–3 quarter turns clockwise from bottom-left
-  const turns = ((w.turn - 1) % 4 + 4) % 4;
+  // bottom-right; here that is 0–3 quarter turns clockwise from bottom-left,
+  // then flipped like the position
+  const turns = flipTurns(((w.turn - 1) % 4 + 4) % 4);
+  const corner = CORNERS[turns];
   swapTile(row * columns + column, millis() - gridStartTime, { bands, turns });
   loop();
-  lastCameraThrow = `Dice camera: throw ${t.n} → row ${row + 1}, col ${column + 1}, face ${face} → ${bands} band${bands === 1 ? '' : 's'} from ${w.corner}`;
+  lastCameraThrow = `Dice camera: throw ${t.n} → row ${row + 1}, col ${column + 1}, face ${face} → ${bands} band${bands === 1 ? '' : 's'} from ${corner}`;
   showCameraLine(lastCameraThrow);
-  addThrowToPanel({ n: t.n, time: t.time, row: row + 1, column: column + 1, face, bands, corner: w.corner });
+  addThrowToPanel({ n: t.n, time: t.time, row: row + 1, column: column + 1, face, bands, corner });
 }
 
 // ---- throws panel ---------------------------------------------------------
