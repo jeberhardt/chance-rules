@@ -9,12 +9,15 @@ A Pi camera looks straight down at the real dice tray. This program:
      corner and lean from its picture,
   5. tells the grid page, which changes that one cell.
 
-It also serves the pages:  http://localhost:8000/        the grid (kiosk)
-                           http://localhost:8000/setup   calibrate + train
-                           http://localhost:8000/tiles   the dice tiles (√2), from
-                                                         ../chance_rules_ratio.html
+It is the project's one server. It serves:
+    http://localhost:8000/                  the camera grid (kiosk: /#kiosk)
+    http://localhost:8000/setup             calibrate + train
+    http://localhost:8000/tiles             the dice tiles (√2), from ../chance_rules_ratio.html
+    http://localhost:8000/chance_rules.html and every other page in the project
+                                            folder, by its file name
 and saves tile grids to Sanity for the tiles page (see SANITY below), so the
 write token stays on the Pi and never reaches a browser.
+If the camera can't be opened, the pages are still served and /setup says why.
 Run:   python3 server.py            (Pi camera)
        python3 server.py --usb 0    (a USB webcam instead)
        python3 server.py --sim      (fake photos, for trying it anywhere)
@@ -23,12 +26,14 @@ import argparse
 import base64
 import json
 import math
+import mimetypes
 import os
 import queue
 import random
 import socket
 import threading
 import time
+import traceback
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
@@ -46,7 +51,7 @@ from model import LABELS, FaceReader
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
 STATIC = os.path.join(HERE, "static")
-ROOT = os.path.dirname(HERE)          # the repo: the tiles page lives here
+ROOT = os.path.dirname(HERE)          # the project folder: its pages are served too
 ROOT_FILES = {"/tiles": "chance_rules_ratio.html", "/chance_rules_ratio.html": "chance_rules_ratio.html",
               "/dice-tiles-design.js": "dice-tiles-design.js"}
 SAMPLES = os.path.join(DATA, "samples")
@@ -62,10 +67,14 @@ DEFAULTS = {
     "l_thresh": 35,         # brightening that counts as "die"
     "settle_s": 0.8,        # the die must stay still this long before it's read
     "min_conf": 0.6,        # classifier confidence needed to accept a reading
-    "white_turn": "bands",  # "bands": read the corner from the band sticker; "random"
+    "white_turn": "bands",  # "bands": read the corner the white bands curve around; "random"
     "lock_exposure": True,
-    "camera_size": [1280, 960],
+    "camera_size": [2304, 1296],   # picture the server works on
+    "sensor_mode": [2304, 1296],   # imx708 mode that sees the whole sensor (1536x864 is a centre crop)
     "fps": 8,
+    "lens_hfov_deg": 66,           # Camera Module 3 standard lens, whole sensor (wide lens: 102)
+    "floor_depth_mm": 0.0,         # how far the felt lies below where the corners were tapped (the rim)
+    "grid": 4,                     # the tray's floor is read as grid x grid cells; row 1, col 1 is top-left
 }
 
 
@@ -92,7 +101,11 @@ class PiCamera:
         self.cam = Picamera2()
         w, h = cfg["camera_size"]
         # "RGB888" in picamera2 is BGR byte order, which is what OpenCV wants
-        self.cam.configure(self.cam.create_video_configuration(main={"size": (w, h), "format": "RGB888"}))
+        raw = {"size": tuple(cfg["sensor_mode"])} if cfg.get("sensor_mode") else None
+        # run the sensor only as fast as the vision loop reads it (the default is 30 fps)
+        frame_us = int(1_000_000 / max(1, cfg["fps"]))
+        self.cam.configure(self.cam.create_video_configuration(main={"size": (w, h), "format": "RGB888"}, raw=raw,
+                                                               controls={"FrameDurationLimits": (frame_us, frame_us)}))
         self.cam.start()
         time.sleep(1.5)
         try:
@@ -154,6 +167,20 @@ class SimSource:
 
 
 # ---- events to the pages (Server-Sent Events) -----------------------------------
+class NoCamera:
+    """Stands in when the camera can't be opened, so the pages are still served."""
+
+    def __init__(self, error):
+        self.error = error
+
+    def read(self):
+        time.sleep(1)
+        raise RuntimeError(f"{self.error} (fix it, then restart the server)")
+
+    def lock(self):
+        raise RuntimeError(self.error)
+
+
 class Broadcaster:
     def __init__(self):
         self.clients = set()
@@ -185,6 +212,8 @@ class Tracker:
     nothing is sent again until the tray clearly changes (die picked up, moved
     or taken out), so leaving the die on the table doesn't repeat the throw."""
 
+    WINDOW_MAX = 12               # still frames kept for voting: the latest 1.5 s at 8 fps
+
     def __init__(self):
         self.prev = None
         self.still_since = 0.0
@@ -212,6 +241,7 @@ class Tracker:
         if not still:
             return "moving", None
         self.window.append(dice)
+        del self.window[:-self.WINDOW_MAX]   # a die left still must not make each frame's work grow
         if not self.armed:
             return "done", None
         if now - self.still_since < settle_s or len(self.window) < 3:
@@ -259,6 +289,13 @@ class DiceCam:
     def _set_homography(self):
         c = self.cfg.get("corners")
         self.H = vision.homography(c, self.S) if c else None
+        self.view = (vision.Viewpoint.from_corners(c, self.cfg["camera_size"], self.cfg["tray_mm"], self.S,
+                                                   self.cfg.get("lens_hfov_deg", 66), self.cfg.get("floor_depth_mm", 0.0))
+                     if c and not isinstance(getattr(self, "src", None), SimSource) else vision.Viewpoint())
+        if self.view.known:
+            mm = self.cfg["tray_mm"] / self.S
+            print(f"camera is {self.view.height_px * mm:.0f} mm above the rim, over "
+                  f"({self.view.nadir[0] * mm:.0f}, {self.view.nadir[1] * mm:.0f}) mm from the tray's top-left corner")
         if self.background is not None and self.background.shape[0] != self.S:
             self.background = None
 
@@ -309,24 +346,30 @@ class DiceCam:
                 continue
             with self.lock:
                 self.raw = frame
-            if self.H is None:
+            # read once: /setup can clear these from another thread mid-frame
+            H, background = self.H, self.background
+            if H is None:
                 self._status("calibrate", "Open /setup and tap the tray's four corners.")
-            elif self.background is None:
+            elif background is None:
                 with self.lock:
-                    self.tray = vision.warp(frame, self.H, self.S)
+                    self.tray = vision.warp(frame, H, self.S)
                 self._status("background", "Empty the tray, then press “Photograph empty tray” in /setup.")
             else:
-                self.step(frame, t0)
+                try:
+                    self.step(frame, t0, H, background)
+                except Exception as e:      # one bad frame must not stop the camera
+                    traceback.print_exc()
+                    self._status("error", f"Vision: {e}")
             if time.time() - last_status > 0.3:
                 self.bus.send("status", self.public_status())
                 last_status = time.time()
             time.sleep(max(0.0, period - (time.time() - t0)))
 
-    def step(self, frame, now):
+    def step(self, frame, now, H, background):
         S = self.S
-        tray = vision.warp(frame, self.H, S)
-        dice, rejects, mask = vision.find_dice(tray, self.background, self.die_px,
-                                               self.cfg["ab_thresh"], self.cfg["l_thresh"])
+        tray = vision.warp(frame, H, S)
+        dice, rejects, mask = vision.find_dice(tray, background, self.die_px,
+                                               self.cfg["ab_thresh"], self.cfg["l_thresh"], self.view)
         for d in dice:
             self.read_die(tray, d)
         with self.lock:
@@ -351,8 +394,8 @@ class DiceCam:
         result["n"] = self.throws
         self.bus.send("throw", result)
         w = result["white"]
-        self._status("done", f"Throw {self.throws}: white {w['face']} at "
-                             f"({w['x']:.2f}, {w['y']:.2f}), {vision.CORNERS[w['turn'] - 1]}, lean {w['lean']:+.1f}°")
+        self._status("done", f"Throw {self.throws}: face {w['face']}, row {w['row']} col {w['col']}, "
+                             f"angle {w['angle']:.0f}° (bands from {w['corner']}, lean {w['lean']:+.1f}°)")
 
     def decide(self, window):
         """Votes over the still frames, then builds the throw for the page."""
@@ -371,15 +414,27 @@ class DiceCam:
             return None, f"Not sure about {label} ({p:.0%}). Add more training photos of that face."
         face = int(label.split("-")[1])
         if self.cfg["white_turn"] == "bands":
-            k, score, margin = vision.band_turn(d["crop"], face)
-            if margin < 0.03:
-                return None, "Can't tell which corner the die's bands start from (glare?)."
+            corners = Counter()                  # each still frame votes for a band corner
+            for frame in window:
+                for e in frame:
+                    if "corner_vote" not in e:      # each frame's die is matched once, not on every retry
+                        k, _, margin = vision.band_corner(e["crop"])
+                        e["corner_vote"] = (k, margin)
+                    k, margin = e["corner_vote"]
+                    corners[k] += margin
+            if not corners or max(corners.values()) / len(window) < 0.1:
+                return None, "Can't tell which corner the white bands curve around (glare?)."
+            k = corners.most_common(1)[0][0]
         else:
             k = random.randrange(4)
         lean = float(np.median([e["lean"] for f in window for e in f]))
-        S = self.S
-        return {"white": {"face": face, "turn": k + 1, "lean": lean, "angle": k * 90 + lean,
-                          "x": d["x"] / S, "y": d["y"] / S, "conf": p}}, None
+        S, n = self.S, int(self.cfg.get("grid", 4))
+        x, y = d["x"] / S, d["y"] / S            # where it stands on the felt, 0..1 across the tray
+        col, row = (min(n - 1, max(0, int(v * n))) for v in (x, y))
+        return {"white": {"face": face, "turn": k + 1, "corner": vision.CORNERS[k], "lean": lean,
+                          "angle": (k * 90 + lean) % 360,
+                          "row": row + 1, "col": col + 1, "cell": row * n + col + 1, "grid": n,
+                          "x": x, "y": y, "conf": p}}, None
 
     def _status(self, state, message):
         self.status = {"state": state, "message": message}
@@ -410,19 +465,27 @@ class DiceCam:
         elif tray is not None:
             img = tray.copy()
             S = self.S
-            for i in range(1, 6):
-                p = int(i * S / 6)
-                cv2.line(img, (p, 0), (p, S), (255, 255, 255), 1)
-                cv2.line(img, (0, p), (S, p), (255, 255, 255), 1)
+            v = self.view                # cells are on the felt, which may lie below the rim
+            on_felt = lambda x, y: tuple(int(round(c)) for c in v.see((x, y), v.floor_px))
+            n = int(self.cfg.get("grid", 4))
+            for i in range(n + 1):
+                p = i * S / n
+                cv2.line(img, on_felt(p, 0), on_felt(p, S), (255, 255, 255), 1)
+                cv2.line(img, on_felt(0, p), on_felt(S, p), (255, 255, 255), 1)
             for r in rejects:          # shapes that aren't taken for a die, and why
                 cv2.polylines(img, [np.int32(r["box"])], True, (0, 165, 255), 2)
                 cv2.putText(img, r["why"], (int(r["x"]) - 30, int(r["y"])), cv2.FONT_HERSHEY_SIMPLEX,
                             0.45, (0, 165, 255), 2)
             for d in dice:
-                box = cv2.boxPoints(((d["x"], d["y"]), (d["side"], d["side"]), d["lean"]))
+                if d.get("outline"):    # the outline it expected, sides included
+                    cv2.polylines(img, [np.int32(d["outline"])], True, (0, 200, 255), 1)
+                tx, ty, ts = d.get("top") or (d["x"], d["y"], d["side"])
+                box = cv2.boxPoints(((tx, ty), (ts, ts), d["lean"]))    # the top face, which is read
                 cv2.polylines(img, [np.int32(box)], True, (46, 87, 228), 2)
+                fx, fy = d.get("seen") or (d["x"], d["y"])
+                cv2.circle(img, (int(fx), int(fy)), 3, (46, 87, 228), -1)   # where it stands
                 if d.get("label"):
-                    cv2.putText(img, f"{d['label']} {d['p']:.0%}", (int(d["x"] - d["side"] / 2), int(d["y"] - d["side"] * 0.65)),
+                    cv2.putText(img, f"{d['label']} {d['p']:.0%}", (int(tx - ts / 2), int(ty - ts * 0.65)),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
         else:
             img = np.full((240, 320, 3), 40, np.uint8)
@@ -637,7 +700,7 @@ def make_handler(app, bus):
 
         def do_GET(self):
             u = urlparse(self.path)
-            if u.path in ("/", "/index.html"):
+            if u.path == "/":
                 return self._file("index.html")
             if u.path in ("/setup", "/setup.html"):
                 return self._file("setup.html")
@@ -676,7 +739,21 @@ def make_handler(app, bus):
             if u.path == "/p5.min.js":
                 with open(os.path.join(STATIC, "p5.min.js"), "rb") as f:
                     return self._send(200, f.read(), "application/javascript")
-            self._send(404, b"not found", "text/plain")
+            self._project_file(u.path)
+
+        def _project_file(self, url_path):
+            """Any other file in the project folder, by its path. Hidden files and
+            the dicecam folder (its settings, photos and model) are not served."""
+            parts = [p for p in url_path.split("/") if p]
+            path = os.path.realpath(os.path.join(ROOT, *parts))
+            if (not parts or any(p.startswith(".") for p in parts) or parts[0] == "dicecam"
+                    or os.path.commonpath([path, ROOT]) != ROOT or not os.path.isfile(path)):
+                return self._send(404, b"not found", "text/plain")
+            ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype == "application/javascript":
+                ctype += "; charset=utf-8"
+            with open(path, "rb") as f:
+                self._send(200, f.read(), ctype)
 
         def _file(self, name):
             with open(os.path.join(STATIC, name), "rb") as f:
@@ -757,18 +834,23 @@ def main():
     a = ap.parse_args()
 
     cfg = load_config()
-    if a.sim:
-        src = SimSource(cfg)
-    elif a.usb is not None:
-        src = UsbCamera(cfg, a.usb)
-    else:
-        src = PiCamera(cfg)
+    try:
+        if a.sim:
+            src = SimSource(cfg)
+        elif a.usb is not None:
+            src = UsbCamera(cfg, a.usb)
+        else:
+            src = PiCamera(cfg)
+    except Exception as e:          # keep serving the pages without a camera
+        traceback.print_exc()
+        src = NoCamera(str(e))
     bus = Broadcaster()
     app = DiceCam(cfg, src, bus)
     threading.Thread(target=app.run, daemon=True).start()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(app, bus))
     srv.daemon_threads = True
-    print(f"Dice camera on http://localhost:{a.port}/  (setup: /setup)")
+    print(f"Dice camera on http://localhost:{a.port}/  (setup: /setup; project pages by file name, "
+          f"e.g. /chance_rules.html)")
     srv.serve_forever()
 
 

@@ -11,6 +11,11 @@ exactly like the on-screen tray does. Everything runs on the Pi, offline.
                reads them (ML)          setup page: http://localhost:8000/setup
 ```
 
+`server.py` is the project's one server. Besides the camera grid (`/`) and
+setup (`/setup`), it serves every page in the project folder by its file name,
+such as `http://localhost:8000/chance_rules.html`. If the camera can't be
+opened, the pages are still served and `/setup` says what went wrong.
+
 ## What it reads
 
 One **white** die with band stickers.

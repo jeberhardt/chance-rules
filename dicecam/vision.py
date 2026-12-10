@@ -55,11 +55,138 @@ def lean_angle(box):
     return ((a + 45.0) % 90.0) - 45.0
 
 
-def find_dice(tray, background, die_px, ab_thresh=18, l_thresh=35):
-    """Returns (dice, rejects, mask). dice: [{x, y, side, lean}] in tray px.
+class Viewpoint:
+    """Where the camera is above the tray, worked out from the tapped corners.
+
+    The corners are tapped on the tray's rim, so the tray view is the camera
+    picture projected onto the rim's plane. The felt lies `floor_px` below
+    that. Seen from a camera off to one side, anything below the rim shows up
+    pulled toward the point under the camera, the more the deeper it is: the
+    felt looks smaller and shifted, and a die's top face (closer to the rim
+    than its foot) lands further out than its foot, with its sides showing in
+    between. Knowing the camera's position, we can predict a die's outline
+    anywhere in the tray, and find where it stands on the felt and where its
+    top face is.
+
+    Positions on the felt are kept in tray px (0..S across the tray's inner
+    side, as if seen from straight above); see() turns them into tray-view px.
+
+    Recomputed each time the corners are tapped, so a case lid that sits at a
+    slightly different angle only needs the corners tapped again.
+    """
+
+    def __init__(self, nadir=None, height_px=None, floor_px=0.0):
+        self.nadir = nadir            # point under the camera, tray px (may lie outside the tray)
+        self.height_px = height_px    # camera height above the rim, tray px
+        self.floor_px = floor_px      # felt's depth below the rim, tray px
+
+    @classmethod
+    def from_corners(cls, corners, frame_size, tray_mm, S, hfov_deg=66.0, floor_mm=0.0):
+        """hfov_deg: the lens's horizontal field of view across the whole picture
+        (66 for the Camera Module 3 standard lens using the full sensor).
+        floor_mm: how far the felt lies below the rim where the corners were tapped."""
+        try:
+            w, h = frame_size
+            f = (w / 2) / math.tan(math.radians(hfov_deg) / 2)
+            K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]], np.float64)
+            obj = np.float64([[0, 0, 0], [tray_mm, 0, 0], [tray_mm, tray_mm, 0], [0, tray_mm, 0]])
+            ok, rvec, tvec = cv2.solvePnP(obj, np.float64(corners), K, None, flags=cv2.SOLVEPNP_IPPE)
+            if not ok:
+                return cls()
+            R, _ = cv2.Rodrigues(rvec)
+            cx, cy, cz = (-R.T @ tvec).ravel()   # x right, y down the tray, z down into the tray
+            if -cz < tray_mm * 0.5:             # nonsense (e.g. made-up corners): treat as straight above
+                return cls()
+            px = S / tray_mm
+            return cls((cx * px, cy * px), -cz * px, floor_mm * px)
+        except Exception as e:
+            print("couldn't work out the camera position:", e)
+            return cls()
+
+    @property
+    def known(self):
+        return self.nadir is not None
+
+    def scale(self, depth_px):
+        """How big something depth_px below the rim looks, relative to at the rim."""
+        if not self.known:
+            return 1.0
+        return self.height_px / (self.height_px + depth_px)
+
+    def see(self, p, depth_px):
+        """Where a point at p on the tray (seen from straight above), depth_px
+        below the rim, shows up in the tray view."""
+        if not self.known:
+            return tuple(p)
+        k, n = self.scale(depth_px), self.nadir
+        return (n[0] + k * (p[0] - n[0]), n[1] + k * (p[1] - n[1]))
+
+    def _depths(self, die_px):
+        return self.floor_px, max(0.0, self.floor_px - die_px)   # foot, top face
+
+    def foot_from_middle(self, m, die_px):
+        """The middle of the die's outline lies about halfway between where its
+        foot and its top face show up; undo that to find where it stands."""
+        if not self.known:
+            return tuple(m)
+        foot_d, top_d = self._depths(die_px)
+        k, n = (self.scale(foot_d) + self.scale(top_d)) / 2, self.nadir
+        return (n[0] + (m[0] - n[0]) / k, n[1] + (m[1] - n[1]) / k)
+
+    def outline(self, foot, lean, die_px):
+        """The die's expected outline in the tray view: its foot and its top, and
+        the sides between."""
+        foot_d, top_d = self._depths(die_px)
+        sq = cv2.boxPoints((tuple(foot), (die_px, die_px), lean))
+        pts = [self.see(p, foot_d) for p in sq] + [self.see(p, top_d) for p in sq]
+        return cv2.convexHull(np.float32(pts))
+
+    def top_face(self, foot, die_px):
+        """(x, y, side) of the die's top face in the tray view."""
+        top_d = self._depths(die_px)[1]
+        x, y = self.see(foot, top_d)
+        return x, y, die_px * self.scale(top_d)
+
+    def foot_seen(self, foot, die_px):
+        """Where the die's foot shows up in the tray view."""
+        return self.see(foot, self._depths(die_px)[0])
+
+
+def _overlap(contour, outline):
+    """Intersection over union of a found shape and an expected outline."""
+    pts = np.vstack([contour.reshape(-1, 2), outline.reshape(-1, 2)])
+    x0, y0 = np.floor(pts.min(0)).astype(int) - 1
+    x1, y1 = np.ceil(pts.max(0)).astype(int) + 2
+    a = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    b = a.copy()
+    cv2.drawContours(a, [contour - [x0, y0]], -1, 1, cv2.FILLED)
+    cv2.fillConvexPoly(b, np.int32(np.round(outline.reshape(-1, 2) - [x0, y0])), 1)
+    inter = np.count_nonzero(a & b)
+    return inter / max(1, np.count_nonzero(a | b))
+
+
+def _best_lean(contour, foot, die_px, view, first_guess):
+    """The lean whose expected outline matches the found shape best:
+    1° steps, then 0.25° around the best."""
+    def score(t):
+        return _overlap(contour, view.outline(foot, t, die_px))
+    best = max(np.arange(-45.0, 45.0, 1.0), key=score)
+    best = max(np.arange(best - 1.0, best + 1.01, 0.25), key=score)
+    if score(first_guess) > score(best):
+        best = first_guess
+    return ((best + 45.0) % 90.0) - 45.0, score(best)
+
+
+def find_dice(tray, background, die_px, ab_thresh=18, l_thresh=35, view=None):
+    """Returns (dice, rejects, mask). dice: [{x, y, side, lean, top}] in tray px:
+    x, y is where the die stands on the felt (that decides the cell), top is
+    (x, y, side) of its top face, which is what the face reader looks at.
     rejects are things that changed but aren't die-shaped (a hand, a shadow
     joined to the die, a die only partly seen), each with the reason, so the
-    caller knows the tray isn't settled and can say why."""
+    caller knows the tray isn't settled and can say why.
+    Sizes and shapes are judged against how a die should look at that spot,
+    seen from the camera's position (view)."""
+    view = view or Viewpoint()
     mask = die_mask(tray, background, ab_thresh, l_thresh)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     dice, rejects = [], []
@@ -69,24 +196,43 @@ def find_dice(tray, background, die_px, ab_thresh=18, l_thresh=35):
         if area < min_area:
             continue  # specks
         rect = cv2.minAreaRect(c)
-        (cx, cy), (w, h), _ = rect
-        side = (w + h) / 2
-        aspect = max(w, h) / max(1.0, min(w, h))
-        fill = area / max(1.0, w * h)
-        size = side / die_px
+        (rx, ry), (w, h), _ = rect
+        m = cv2.moments(c)
+        middle = (m["m10"] / m["m00"], m["m01"] / m["m00"]) if m["m00"] else (rx, ry)
+        foot = view.foot_from_middle(middle, die_px)
+        lo, hi = 0.25 * die_px, tray.shape[0] - 0.25 * die_px
+        if not (lo <= foot[0] <= hi and lo <= foot[1] <= hi):
+            continue  # not standing on the felt (light on the rim or walls): can't be a die
+        lean0 = lean_angle(cv2.boxPoints(rect))
+        expect = view.outline(foot, lean0, die_px)
+        e_rect = cv2.minAreaRect(expect)
+        (_, _), (ew, eh), _ = e_rect
+        hull_area = cv2.contourArea(cv2.convexHull(c))
+        size = math.sqrt(hull_area / max(1.0, cv2.contourArea(expect)))
+        aspect = (max(w, h) / max(1.0, min(w, h))) / (max(ew, eh) / max(1.0, min(ew, eh)))
+        fill = area / max(1.0, hull_area)
+        overlap = None
         if size < 0.7:
             why = "too small"
         elif size > 1.35:
             why = "too big"
         elif aspect >= 1.3:
             why = "not square"
-        elif fill <= 0.78:
+        elif fill <= 0.8:
             why = "not solid"
         else:
-            dice.append({"x": float(cx), "y": float(cy), "side": float(side),
-                         "lean": lean_angle(cv2.boxPoints(rect))})
-            continue
-        rejects.append({"x": float(cx), "y": float(cy), "box": cv2.boxPoints(rect).tolist(),
+            lean, overlap = _best_lean(c, foot, die_px, view, lean0)
+            if overlap < 0.7:
+                why = "not square"
+            else:
+                tx, ty, ts = view.top_face(foot, die_px)
+                fx, fy = view.foot_seen(foot, die_px)
+                dice.append({"x": float(foot[0]), "y": float(foot[1]), "side": float(die_px),
+                             "seen": (float(fx), float(fy)),
+                             "lean": float(lean), "top": (float(tx), float(ty), float(ts)),
+                             "outline": view.outline(foot, lean, die_px).reshape(-1, 2).tolist()})
+                continue
+        rejects.append({"x": float(rx), "y": float(ry), "box": cv2.boxPoints(rect).tolist(),
                         "why": why, "size": size, "aspect": aspect, "fill": fill})
     return dice, rejects, mask
 
@@ -112,10 +258,11 @@ def crop_die(tray, d, fill=0.95):
     """The die cut out and turned square, CROP x CROP, die filling `fill` of it.
     OpenCV's positive rotation is anticlockwise on screen, so rotating by the
     (clockwise) lean undoes it."""
-    scale = CROP * fill / d["side"]
-    M = cv2.getRotationMatrix2D((d["x"], d["y"]), d["lean"], scale)
-    M[0, 2] += CROP / 2 - d["x"]
-    M[1, 2] += CROP / 2 - d["y"]
+    x, y, side = d.get("top") or (d["x"], d["y"], d["side"])   # the top face, where the stickers are
+    scale = CROP * fill / side
+    M = cv2.getRotationMatrix2D((x, y), d["lean"], scale)
+    M[0, 2] += CROP / 2 - x
+    M[1, 2] += CROP / 2 - y
     return cv2.warpAffine(tray, M, (CROP, CROP), flags=cv2.INTER_AREA,
                           borderMode=cv2.BORDER_REPLICATE)
 
@@ -164,3 +311,60 @@ def band_turn(crop, face, sizes=(0.66, 0.72, 0.78, 0.84)):
     k = int(np.argmax(best))
     margin = float(best[k] - np.sort(best)[-2])
     return k, float(best[k]), margin
+
+
+
+# ---- tile dice: white quarter-circle bands on dark blue, as in chance_rules.html
+
+_OPR = 1.54344                     # dice-tiles-design.js: OPR
+
+
+def _level(k, size):
+    """dice-tiles-design.js levelRadius: band n runs from level 2n-2 to 2n-1."""
+    return size * (1 - (1 / _OPR) ** (k / _OPR))
+
+
+def tile_face(slots, size):
+    """A tile face as a size x size grey image, band corner bottom-left (turn 1):
+    white (240) bands in the given band slots (1 = the quarter disc in the
+    corner, 6 = the outermost), dark (45) elsewhere. Gold dots are left out."""
+    big = size * 4
+    yy, xx = np.mgrid[0:big, 0:big].astype(np.float32) + 0.5
+    r = np.hypot(xx, yy - big)
+    img = np.full((big, big), 45, np.uint8)
+    for b in slots:
+        lo = 0.0 if b == 1 else _level(2 * b - 2, big)
+        img[(r >= lo) & (r < _level(2 * b - 1, big))] = 240
+    return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
+
+
+# Every face a tile die can show: n bands counted out from the corner, or in
+# from the far side (chance_rules.html's reverse bands). A single far-side
+# band is too thin to see, so it isn't tried.
+_TILE_FACES = sorted({tuple(range(1, v + 1)) for v in range(1, 7)} |
+                     {tuple(range(7 - v, 7)) for v in range(2, 7)})
+_TILE_TEMPLATES = {}
+
+
+def _tile_templates(t):
+    if t not in _TILE_TEMPLATES:
+        _TILE_TEMPLATES[t] = [[np.ascontiguousarray(np.rot90(tile_face(f, t), -k)) for k in range(4)]
+                              for f in _TILE_FACES]
+    return _TILE_TEMPLATES[t]
+
+
+def band_corner(crop, sizes=(0.80, 0.86, 0.92)):
+    """Which corner a tile die's white bands curve around, for a squared-up
+    die. Slides every tile face, turned all four ways, over the crop (at a
+    few sizes, so a crop a bit off-centre still matches) and takes the turn
+    that matches best. It needs no face, so it works before the face reader
+    is trained. Returns (turn index 0..3 as in CORNERS, score, margin over
+    the next best turn). About 30 ms on a Pi 5."""
+    g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    best = np.full(4, -1.0)
+    for f in sizes:
+        for face in _tile_templates(int(round(crop.shape[0] * f))):
+            for k, tpl in enumerate(face):
+                best[k] = max(best[k], float(cv2.matchTemplate(g, tpl, cv2.TM_CCOEFF_NORMED).max()))
+    k = int(np.argmax(best))
+    return k, float(best[k]), float(best[k] - np.sort(best)[-2])
