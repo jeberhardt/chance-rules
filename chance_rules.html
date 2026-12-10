@@ -120,8 +120,31 @@ body.throws-open { padding-left: var(--panel-w); }
 // design.pde; this script is render.pde and dice_tiles.pde: drawing, the
 // grid, the animation loop and input. Behaviour follows
 // design/dice_tiles/handoff/SPEC.md.
+//
+// The bands and gold are drawn as set out in
+// design/dice_tiles/dice_tiles_ratio.pdf (OPR = √2), like the /tiles page,
+// rather than with dice-tiles-design.js's OPR and gold rules; timing and
+// colours still come from dice-tiles-design.js.
 
 const D = window.DiceTiles;
+
+// ---- sizes from dice_tiles_ratio.pdf ----------------------------------------
+// level(k) = 1 − (1/√2)^(k/√2): level k's distance from the band corner as a
+// fraction of the tile width. Band n runs from level 2n−2 to 2n−1, gap n
+// from 2n−1 to 2n. Level 1 = 0.2173, level 12 = 0.9472 (the PDF's table).
+const I_OPR = Math.SQRT1_2;   // 1/√2
+const levelRadius = (level, size) => size * (1 - Math.pow(I_OPR, level * I_OPR));
+
+// Gold in gap n: n circles (one next to the corner, six in the outermost
+// gap) on the middle of the gap, at (i + ½) × 90° / n from the tile's left
+// edge, each with diameter gap width × 1/√2.
+function goldGap(gap, size) {
+  const start = levelRadius(2 * gap - 1, size);
+  const end = levelRadius(2 * gap, size);
+  const angles = [];
+  for (let i = 0; i < gap; i++) angles.push(-D.HALF_PI + (i + 0.5) * D.HALF_PI / gap);
+  return { middle: (start + end) / 2, diameter: (end - start) * I_OPR, angles };
+}
 
 // ---- settings -------------------------------------------------------------
 let columns = 4;             // number of tile columns
@@ -304,13 +327,13 @@ function drawBand(size, band, colour) {
     // a filled quarter-disc in the corner
     noStroke();
     fill(colour);
-    const d = 2 * D.levelRadius(1, size);
+    const d = 2 * levelRadius(1, size);
     arc(0, 0, d, d, -D.HALF_PI, 0, PIE);
     return;
   }
   // one thick stroke along the middle of the band, flat (butt) ends
-  const inner = D.levelRadius(2 * band - 2, size);
-  const outer = D.levelRadius(2 * band - 1, size);
+  const inner = levelRadius(2 * band - 2, size);
+  const outer = levelRadius(2 * band - 1, size);
   noFill();
   stroke(colour);
   strokeCap(SQUARE);         // p5's SQUARE is a flat 'butt' cap
@@ -319,7 +342,7 @@ function drawBand(size, band, colour) {
 }
 
 function drawGoldCircles(size, gap, gold) {
-  const { middle, diameter, angles } = D.goldGap(gap, size);
+  const { middle, diameter, angles } = goldGap(gap, size);
   noStroke();
   fill(gold[0], gold[1], gold[2]);
   for (const a of angles) circle(middle * Math.cos(a), middle * Math.sin(a), diameter);
