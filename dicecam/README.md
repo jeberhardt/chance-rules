@@ -6,15 +6,18 @@ exactly like the on-screen tray does. Everything runs on the Pi, offline.
 
 ```
  Pi camera ──► server.py on the Pi 5 ──► grid page in Chromium (kiosk)
-               finds the die            http://localhost:8000/#kiosk
+               finds the die            http://localhost:8181/#kiosk
                waits until it's still
-               reads them (ML)          setup page: http://localhost:8000/setup
+               reads them (ML)          setup page: http://localhost:8181/setup
 ```
 
 `server.py` is the project's one server. Besides the camera grid (`/`) and
 setup (`/setup`), it serves every page in the project folder by its file name,
-such as `http://localhost:8000/chance_rules.html`. If the camera can't be
+such as `http://localhost:8181/chance_rules.html`. If the camera can't be
 opened, the pages are still served and `/setup` says what went wrong.
+
+This README uses port **8181**, the port this Pi's dice camera runs on.
+`server.py` on its own uses 8000; `--port 8181` sets it.
 
 `/log` lists the last 16 throws, newest first, and adds new ones as they land.
 The server keeps only those 16 (`/api/throws` gives them as JSON), so the list
@@ -26,7 +29,7 @@ the tile under the die to the die's face and band corner, picking the cell from
 where the die lies on its own columns × rows.
 
 A page served from another server can read `/events` too, using the full
-address: `new EventSource('http://<pi>:8000/events')`. Any origin is allowed by
+address: `new EventSource('http://<pi>:8181/events')`. Any origin is allowed by
 default. To allow only some, set `events_origins` in `data/config.json` to a
 list such as `["http://studio.local:3000"]`. A page served over HTTPS (such as
 the Vercel deploy) can't connect to the Pi's plain `http://` address, because
@@ -100,28 +103,28 @@ cd ~/dicecam
 To run it by hand instead (stop the service first with `sudo systemctl stop dicecam`):
 
 ```bash
-python3 server.py           # Pi camera
-python3 server.py --usb 0   # a USB webcam
-python3 server.py --sim     # fake photos, to try the pages without a camera
+python3 server.py --port 8181           # Pi camera
+python3 server.py --port 8181 --usb 0   # a USB webcam
+python3 server.py --port 8181 --sim     # fake photos, to try the pages without a camera
 ```
 
 If you run your servers with **dicectl**, use `./install.sh --no-service` and
-set dicectl's HTTP command to `python3 server.py` in this folder, so the two
-don't both try to use port 8000.
+set dicectl's HTTP command to `python3 server.py --port 8181` in this folder, so
+the two don't both try to use port 8181.
 
 ### Reaching it from the internet (ngrok)
 
-ngrok can serve port 8000 at a fixed address that stays the same after every
+ngrok can serve port 8181 at a fixed address that stays the same after every
 restart. Install ngrok and sign it in (`ngrok config add-authtoken <token>`),
 claim your free static domain at
 [dashboard.ngrok.com/domains](https://dashboard.ngrok.com/domains), then:
 
 ```bash
-./install.sh --ngrok <your-domain>.ngrok-free.app
+./install.sh --ngrok <your-domain>.ngrok-free.app 8181
 ```
 
-It tunnels to the port the installed dicecam service uses (`--port`, else
-8000); add the port after the domain to choose another. That installs
+The `8181` at the end is the port to tunnel to. Without it, the tunnel goes to
+the port the installed dicecam service uses (its `--port`, else 8000). That installs
 `dicecam-ngrok.service`, which starts the tunnel at boot and
 restarts it if it drops. Logs: `journalctl -u dicecam-ngrok -f`.
 To have the QR codes point there too, set `"share_base":
@@ -129,8 +132,8 @@ To have the QR codes point there too, set `"share_base":
 
 ## First-time setup (about 15 minutes, plus throwing)
 
-Open **http://localhost:8000/setup** on the Pi. A phone or laptop on the same
-Wi-Fi works too, at `http://<pi-name>.local:8000/setup`.
+Open **http://localhost:8181/setup** on the Pi. A phone or laptop on the same
+Wi-Fi works too, at `http://<pi-name>.local:8181/setup`.
 
 1. **Tap the corners.** Tap the tray's four inner corners in order: top-left, top-right, bottom-right, bottom-left. Top-left becomes row 1, column 1.
 2. **Photograph the empty tray.** Take the die out first. Redo this if the light or the camera moves.
@@ -138,19 +141,19 @@ Wi-Fi works too, at `http://<pi-name>.local:8000/setup`.
 4. **Stickers.** Open the sticker sheet from setup step 5, print it at 100% on sticker paper, and put one on each face of the die, any way round. Do this before taking training photos.
 5. **Teach it your die.** Throw, *Capture die*, check the label, *Save label*. Repeat until every face has about 15 photos (the table turns red below 10), then press *Train*. It reports how many held-back photos it got right. After the first training it guesses the labels for you, so the rest goes quickly.
 
-Then open **http://localhost:8000/** in Chromium once (not in kiosk mode) and
+Then open **http://localhost:8181/** in Chromium once (not in kiosk mode) and
 calibrate the screen with a bank card. That setting is saved in this browser.
-After that, **http://localhost:8000/#kiosk** shows just the grid. To open it
-full-screen: `chromium-browser --kiosk http://localhost:8000/#kiosk`
+After that, **http://localhost:8181/#kiosk** shows just the grid. To open it
+full-screen: `chromium-browser --kiosk http://localhost:8181/#kiosk`
 
 ## Saving tile grids to Sanity
 
-The Pi also serves the dice tiles page at **http://localhost:8000/tiles**
+The Pi also serves the dice tiles page at **http://localhost:8181/tiles**
 (`chance_rules_ratio.html` and `dice-tiles-design.js` from the folder above
 this one, so copy those next to `dicecam/` on the Pi). There, **Save to
 Sanity**, or **S** in full screen, saves the grid and the order its tiles
 were filled in, and shows a QR code. The QR code links to
-`http://<pi-name>.local:8000/tiles?replay=<id>`, which builds the grid again
+`http://<pi-name>.local:8181/tiles?replay=<id>`, which builds the grid again
 in that order with square tiles, so a phone on the same Wi-Fi can open it.
 
 The Sanity write token stays on the Pi, in `data/sanity.json`:

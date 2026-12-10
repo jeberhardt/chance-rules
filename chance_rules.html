@@ -39,13 +39,49 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #columns { color: var(--fg); min-width: 1.5em; text-align: center; }
 label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 0.9rem; }
 .credit { font-size: 0.82rem; color: var(--muted); margin: 0; }
+
+/* Throws panel: down the left edge, only when served by the dice camera.
+   Open, it pushes the page over; on a narrow screen it lies over the page. */
+:root { --panel-w: 300px; }
+body.throws-open { padding-left: var(--panel-w); }
+#throws { position: fixed; top: 0; left: 0; bottom: 0; width: var(--panel-w); z-index: 10;
+  background: var(--surface); border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; }
+#throws[hidden], #throws-tab[hidden] { display: none; }
+#throws header { display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 14px 10px; border-bottom: 1px solid var(--line); }
+#throws h2 { font-family: var(--display); font-size: 0.8rem; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--muted); margin: 0; font-weight: 700; }
+#throw-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
+#throw-list li { padding: 10px 14px; border-bottom: 1px solid var(--line); display: grid; gap: 2px; }
+#throw-list .head { display: flex; justify-content: space-between; gap: 8px; }
+#throw-list .n { font-family: var(--display); font-weight: 700; }
+#throw-list .what { font-size: 0.88rem; }
+#throw-list li.new { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: color-mix(in srgb, var(--accent) 20%, transparent); } }
+@media (prefers-reduced-motion: reduce) { #throw-list li.new { animation: none; } }
+#throw-empty { color: var(--muted); font-size: 0.88rem; padding: 14px; margin: 0; }
+#throws-tab { position: fixed; top: 16px; left: 0; z-index: 10; border-radius: 0 6px 6px 0; }
+@media (max-width: 700px) {
+  body.throws-open { padding-left: 0; }
+  #throws { box-shadow: 4px 0 18px rgb(0 0 0 / 0.18); }
+}
 </style>
 </head>
 <body>
+<aside id="throws" aria-label="Dice throws" hidden>
+  <header>
+    <h2>Dice throws</h2>
+    <button class="ghost" id="throws-hide" type="button" aria-controls="throws">Hide</button>
+  </header>
+  <p id="throw-empty">Throw the die: each throw shows here, newest first.</p>
+  <ol id="throw-list" aria-live="polite"></ol>
+</aside>
+<button class="ghost" id="throws-tab" type="button" aria-controls="throws" hidden>Throws ›</button>
 <div class="wrap">
   <header>
     <h1>Chance Rules · dice tiles</h1>
-    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8000/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's face and band corner.</p>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's face and band corner, and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away).</p>
   </header>
 
   <figure>
@@ -362,6 +398,7 @@ function keyPressed() {
   if (key === 'r' || key === 'R') { newGrid(); return false; }
   if (key === 's' || key === 'S') { requestSave(); return false; }
   if (key === 'f' || key === 'F') { toggleFullscreen(); return false; }
+  if ((key === 't' || key === 'T') && cameraConnected) { setThrowsOpen(!throwsOpen); return false; }
   if (keyCode === ESCAPE && document.fullscreenElement) { document.exitFullscreen(); return false; }
   if (keyCode === RIGHT_ARROW) { changeColumns(1); return false; }
   if (keyCode === LEFT_ARROW) { changeColumns(-1); return false; }
@@ -400,10 +437,60 @@ function cameraThrow(t) {
   swapTile(row * columns + column, millis() - gridStartTime, { bands, turns });
   loop();
   lastCameraThrow = `Dice camera: throw ${t.n} → row ${row + 1}, col ${column + 1}, ${bands} band${bands === 1 ? '' : 's'} from ${w.corner}`;
-  setCamera(lastCameraThrow);
+  showCameraLine(lastCameraThrow);
+  addThrowToPanel({ n: t.n, time: t.time, row: row + 1, column: column + 1, bands, corner: w.corner });
 }
 
-function setCamera(msg) {
+// ---- throws panel ---------------------------------------------------------
+// The throws this page applied, newest first; only the last few are kept.
+const PANEL_KEEP = 16;
+let panelThrows = [];
+let cameraConnected = false;
+let throwsOpen = localStorage.getItem('throwsPanel') !== 'hidden';
+
+function addThrowToPanel(entry) {
+  panelThrows = [entry, ...panelThrows].slice(0, PANEL_KEEP);
+  const list = document.getElementById('throw-list');
+  list.replaceChildren(...panelThrows.map((e, i) => {
+    const li = document.createElement('li');
+    if (i === 0) li.className = 'new';
+    const head = document.createElement('div'); head.className = 'head';
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = `Throw ${e.n}`;
+    const when = document.createElement('span'); when.className = 'mono';
+    when.textContent = e.time ? new Date(e.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+    head.append(n, when);
+    const what = document.createElement('span'); what.className = 'what';
+    what.textContent = `Row ${e.row}, col ${e.column} · ${e.bands} band${e.bands === 1 ? '' : 's'} from ${e.corner}`;
+    li.append(head, what);
+    return li;
+  }));
+  document.getElementById('throw-empty').hidden = true;
+}
+
+function setThrowsOpen(open) {
+  throwsOpen = open;
+  localStorage.setItem('throwsPanel', open ? 'open' : 'hidden');
+  showThrowsPanel();
+}
+
+function showThrowsPanel() {
+  const open = cameraConnected && throwsOpen;
+  document.getElementById('throws').hidden = !open;
+  document.getElementById('throws-tab').hidden = !cameraConnected || throwsOpen;
+  document.body.classList.toggle('throws-open', open);
+  if (window.width) refit();   // the stage may be narrower or wider now
+}
+
+document.getElementById('throws-hide').addEventListener('click', () => {
+  setThrowsOpen(false);
+  document.getElementById('throws-tab').focus();
+});
+document.getElementById('throws-tab').addEventListener('click', () => {
+  setThrowsOpen(true);
+  document.getElementById('throws-hide').focus();
+});
+
+function showCameraLine(msg) {
   const el = document.getElementById('camera');
   el.hidden = false;
   el.textContent = msg;
@@ -413,15 +500,18 @@ function connectCamera() {
   if (!/^https?:$/.test(location.protocol) || !window.EventSource) return;
   const es = new EventSource('/events');
   let opened = false;
-  es.onopen = () => { opened = true; };
+  es.onopen = () => {
+    opened = true;
+    if (!cameraConnected) { cameraConnected = true; showThrowsPanel(); }
+  };
   es.onerror = () => {
     if (!opened) { es.close(); return; }      // no dice camera here
-    setCamera('Lost contact with the dice camera. Retrying…');
+    showCameraLine('Lost contact with the dice camera. Retrying…');
   };
   es.addEventListener('status', e => {
     const s = JSON.parse(e.data);
     // "done" repeats until the die is picked up: keep this page's own line
-    setCamera(s.state === 'done' && lastCameraThrow ? lastCameraThrow : s.message);
+    showCameraLine(s.state === 'done' && lastCameraThrow ? lastCameraThrow : s.message);
   });
   es.addEventListener('throw', e => cameraThrow(JSON.parse(e.data)));
 }
