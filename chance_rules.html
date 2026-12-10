@@ -81,7 +81,7 @@ body.throws-open { padding-left: var(--panel-w); }
 <div class="wrap">
   <header>
     <h1>Chance Rules · dice tiles</h1>
-    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away).</p>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away).</p>
   </header>
 
   <figure>
@@ -143,10 +143,13 @@ let tileSize, tileWidth, offsetX = 0, offsetY = 0;
 
 // Random values for each cell, picked once per tile. Cell = row * columns + column.
 let tileTurns, tileBands, tileGolds, tileDelays;
+// true for a tile set by a camera throw: its bands always count in from the
+// outside, whatever Reverse bands says, so a thrown 6 is the outermost band.
+let tileOutside;
 
 // The tile a cell showed before it was clicked; it swings out while the new
 // one swings in, and is forgotten once the swap finishes.
-let hasOldTile, oldTurns, oldBands, oldGolds, oldElapsed;
+let hasOldTile, oldTurns, oldBands, oldGolds, oldElapsed, oldOutside;
 
 let gridStartTime = 0;       // millis() when the current grid began
 let saveWhenDone = false;    // S was pressed during the animation
@@ -185,9 +188,11 @@ function newGrid() {
   const n = rows * columns;
   tileTurns = new Array(n); tileBands = new Array(n);
   tileGolds = new Array(n); tileDelays = new Array(n);
+  tileOutside = new Array(n).fill(false);
   hasOldTile = new Array(n).fill(false);
   oldTurns = new Array(n); oldBands = new Array(n).fill(1);
   oldGolds = new Array(n); oldElapsed = new Array(n).fill(0);
+  oldOutside = new Array(n).fill(false);
 
   for (let cell = 0; cell < n; cell++) {
     randomiseTile(cell);
@@ -240,10 +245,10 @@ function draw() {
 
       if (hasOldTile[cell]) {
         const a = D.leavingAngles(elapsed, oldElapsed[cell], oldBands[cell]);
-        drawTileInCell(x, y, oldTurns[cell], oldBands[cell], oldGolds[cell], a);
+        drawTileInCell(x, y, oldTurns[cell], oldBands[cell], oldGolds[cell], a, oldOutside[cell]);
       }
       const a = D.arrivingAngles(elapsed, tileBands[cell]);
-      drawTileInCell(x, y, tileTurns[cell], tileBands[cell], tileGolds[cell], a);
+      drawTileInCell(x, y, tileTurns[cell], tileBands[cell], tileGolds[cell], a, tileOutside[cell]);
 
       if (swinging) drawingContext.restore();
     }
@@ -260,28 +265,28 @@ function draw() {
 // Turn the tile about the cell's centre, then make its band corner (the
 // bottom-left before turning) the origin; bands swing about that corner.
 // The tile is drawn square and squeezed across the screen to tileWidth.
-function drawTileInCell(x, y, turns, numBands, gold, bandAngles) {
+function drawTileInCell(x, y, turns, numBands, gold, bandAngles, outside) {
   const half = tileSize / 2;
   push();
   translate(x + tileWidth / 2, y + half);
   scale(tileWidth / tileSize, 1);
   rotate(D.HALF_PI * turns);
   translate(-half, half);
-  drawTile(tileSize, numBands, gold, bandAngles);
+  drawTile(tileSize, numBands, gold, bandAngles, outside);
   pop();
 }
 
 // All bands, then all gold. The gaps are not painted: they are the
 // background (or, during a swap, the old tile) showing through.
-function drawTile(size, numBands, gold, bandAngles) {
+function drawTile(size, numBands, gold, bandAngles, outside) {
   // k counts the tile's bands in the order they move (k = 1 first); each
   // one draws at position bandSlot(k), with the gold in the gap just
   // outside it.
   for (let k = 1; k <= numBands; k++) {
-    push(); rotate(bandAngles[k - 1]); drawBand(size, bandSlot(k), D.BAND_COLOUR); pop();
+    push(); rotate(bandAngles[k - 1]); drawBand(size, bandSlot(k, outside), D.BAND_COLOUR); pop();
   }
   for (let k = 1; k <= numBands; k++) {
-    push(); rotate(bandAngles[k - 1]); drawGoldCircles(size, bandSlot(k), gold); pop();
+    push(); rotate(bandAngles[k - 1]); drawGoldCircles(size, bandSlot(k, outside), gold); pop();
   }
 }
 
@@ -289,9 +294,10 @@ function drawTile(size, numBands, gold, bandAngles) {
 // side instead of out from the corner. A 1 is then the outermost, thinnest
 // band (band 6, with gap 6's single gold circle), and a 6 fills in down to
 // the quarter-disc in the corner. The k-th band also moves k-th, so a
-// reversed tile swings in from the outside in.
+// reversed tile swings in from the outside in. A camera tile (outside) is
+// always drawn this way.
 let reverseBands = true;
-const bandSlot = k => reverseBands ? D.MAX_BANDS + 1 - k : k;
+const bandSlot = (k, outside) => (reverseBands || outside) ? D.MAX_BANDS + 1 - k : k;
 
 function drawBand(size, band, colour) {
   if (band === 1) {
@@ -341,7 +347,9 @@ function swapTile(cell, startTime, die) {
   oldBands[cell] = tileBands[cell];
   oldGolds[cell] = tileGolds[cell];
   oldElapsed[cell] = elapsed;
+  oldOutside[cell] = tileOutside[cell];
   randomiseTile(cell);
+  tileOutside[cell] = !!die;
   if (die) { tileBands[cell] = die.bands; tileTurns[cell] = die.turns; }
   tileDelays[cell] = startTime;
 }
@@ -418,19 +426,29 @@ document.getElementById('reverse').addEventListener('change', e => { reverseBand
 // ---- the dice camera ------------------------------------------------------
 // Served by the dice camera (dicecam/server.py, e.g.
 // http://localhost:8181/chance_rules.html), the page listens to its /events
-// stream. Each throw swings the tile under the die over to its band corner and
+// stream. Each throw swings the tile under the die (flipped both ways, see
+// CAMERA_FLIP_X/Y) over to its band corner and
 // a number of bands that counts down from the face: 7 − face, so a 6 is one
-// band (with Reverse bands, the outermost) and a 1 is all six. The cell comes from where the die
+// band, the outermost, and a 1 is all six. Its bands always count in from the
+// outside, ticked or not. The cell comes from where the die
 // lies across the tray (x, y from 0 to 1) on this page's columns × rows, not
 // from the camera's own grid setting. Served anywhere else, /events isn't
 // there: the stream fails once and the page carries on without the camera.
 let lastCameraThrow = '';
 
+// The screen hangs right above the tray, mirrored: the tray's left is the
+// screen's right and the tray's top is the screen's bottom. So the camera's
+// position is flipped both ways before it picks a cell.
+const CAMERA_FLIP_X = true;    // tray left ↔ screen right
+const CAMERA_FLIP_Y = true;    // tray top ↔ screen bottom
+
 function cameraThrow(t) {
   const w = t.white;
   if (!tileBands || !w) return;
-  const column = Math.min(columns - 1, Math.max(0, Math.floor(w.x * columns)));
-  const row = Math.min(rows - 1, Math.max(0, Math.floor(w.y * rows)));
+  const x = CAMERA_FLIP_X ? 1 - w.x : w.x;
+  const y = CAMERA_FLIP_Y ? 1 - w.y : w.y;
+  const column = Math.min(columns - 1, Math.max(0, Math.floor(x * columns)));
+  const row = Math.min(rows - 1, Math.max(0, Math.floor(y * rows)));
   const face = Math.min(D.MAX_BANDS, Math.max(1, w.face));
   const bands = D.MAX_BANDS + 1 - face;      // counts down: 6 → 1 band, 1 → 6
   // camera turn 1–4 is the bands' corner: bottom-left, top-left, top-right,
