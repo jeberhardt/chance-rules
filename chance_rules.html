@@ -81,7 +81,7 @@ body.throws-open { padding-left: var(--panel-w); }
 <div class="wrap">
   <header>
     <h1>Chance Rules · dice tiles</h1>
-    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's face and band corner, and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away).</p>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with a single gold circle, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with six gold circles around it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away).</p>
   </header>
 
   <figure>
@@ -417,9 +417,10 @@ document.getElementById('reverse').addEventListener('change', e => { reverseBand
 
 // ---- the dice camera ------------------------------------------------------
 // Served by the dice camera (dicecam/server.py, e.g.
-// http://localhost:8000/chance_rules.html), the page listens to its /events
-// stream. Each throw swings the tile under the die over to the die's face (its
-// number of bands) and its band corner. The cell comes from where the die
+// http://localhost:8181/chance_rules.html), the page listens to its /events
+// stream. Each throw swings the tile under the die over to its band corner and
+// a number of bands that counts down from the face: 7 − face, so a 6 is one
+// band (with Reverse bands, the outermost) and a 1 is all six. The cell comes from where the die
 // lies across the tray (x, y from 0 to 1) on this page's columns × rows, not
 // from the camera's own grid setting. Served anywhere else, /events isn't
 // there: the stream fails once and the page carries on without the camera.
@@ -430,15 +431,16 @@ function cameraThrow(t) {
   if (!tileBands || !w) return;
   const column = Math.min(columns - 1, Math.max(0, Math.floor(w.x * columns)));
   const row = Math.min(rows - 1, Math.max(0, Math.floor(w.y * rows)));
-  const bands = Math.min(D.MAX_BANDS, Math.max(1, w.face));
+  const face = Math.min(D.MAX_BANDS, Math.max(1, w.face));
+  const bands = D.MAX_BANDS + 1 - face;      // counts down: 6 → 1 band, 1 → 6
   // camera turn 1–4 is the bands' corner: bottom-left, top-left, top-right,
   // bottom-right; here that is 0–3 quarter turns clockwise from bottom-left
   const turns = ((w.turn - 1) % 4 + 4) % 4;
   swapTile(row * columns + column, millis() - gridStartTime, { bands, turns });
   loop();
-  lastCameraThrow = `Dice camera: throw ${t.n} → row ${row + 1}, col ${column + 1}, ${bands} band${bands === 1 ? '' : 's'} from ${w.corner}`;
+  lastCameraThrow = `Dice camera: throw ${t.n} → row ${row + 1}, col ${column + 1}, face ${face} → ${bands} band${bands === 1 ? '' : 's'} from ${w.corner}`;
   showCameraLine(lastCameraThrow);
-  addThrowToPanel({ n: t.n, time: t.time, row: row + 1, column: column + 1, bands, corner: w.corner });
+  addThrowToPanel({ n: t.n, time: t.time, row: row + 1, column: column + 1, face, bands, corner: w.corner });
 }
 
 // ---- throws panel ---------------------------------------------------------
@@ -460,7 +462,7 @@ function addThrowToPanel(entry) {
     when.textContent = e.time ? new Date(e.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
     head.append(n, when);
     const what = document.createElement('span'); what.className = 'what';
-    what.textContent = `Row ${e.row}, col ${e.column} · ${e.bands} band${e.bands === 1 ? '' : 's'} from ${e.corner}`;
+    what.textContent = `Row ${e.row}, col ${e.column} · face ${e.face} → ${e.bands} band${e.bands === 1 ? '' : 's'} from ${e.corner}`;
     li.append(head, what);
     return li;
   }));
