@@ -80,6 +80,7 @@ DEFAULTS = {
     "lens_hfov_deg": 66,           # Camera Module 3 standard lens, whole sensor (wide lens: 102)
     "floor_depth_mm": 0.0,         # how far the felt lies below where the corners were tapped (the rim)
     "lens_position": None,         # Camera Module 3 focus in dioptres (1/m), e.g. 3.5; None: autofocus on the tray
+    "button_pin": 17,              # GPIO (BCM) of the button that clears the grid; None: no button
     "grid": 4,                     # the tray's floor is read as grid x grid cells; row 1, col 1 is top-left
     # pages served from elsewhere that may read /events: "*" for any, or a list
     # such as ["http://studio.local:3000"]
@@ -1016,6 +1017,27 @@ def make_handler(app, bus):
     return H
 
 
+def watch_button(pin, bus):
+    """The button (one leg on the GPIO pin, the other on GND) clears the grid:
+    each press sends a "button" event, and chance_rules.html empties its grid
+    for the throws to fill.
+    No button or no GPIO (not a Pi, gpiozero missing): carries on without it."""
+    try:
+        from gpiozero import Button
+        button = Button(pin, pull_up=True, bounce_time=0.05)
+    except Exception as e:
+        print(f"no button on GPIO{pin}: {e}", flush=True)
+        return None
+
+    def pressed():
+        print("button pressed: clearing the grid", flush=True)
+        bus.send("button", {"action": "clear", "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds")})
+
+    button.when_pressed = pressed
+    print(f"button on GPIO{pin} clears the grid", flush=True)
+    return button
+
+
 CAMERA_STALL_S = 10     # no frame for this long: the camera has hung
 
 
@@ -1059,6 +1081,8 @@ def main():
         threading.Thread(target=watchdog, args=(app,), daemon=True).start()
     if isinstance(src, (PiCamera, UsbCamera)):
         threading.Thread(target=app.follow_camera, daemon=True).start()
+    if cfg.get("button_pin") is not None and not a.sim:
+        app.button = watch_button(int(cfg["button_pin"]), bus)   # kept: gpiozero stops watching if it's dropped
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(app, bus))
     srv.daemon_threads = True
     print(f"Dice camera on http://localhost:{a.port}/  (setup: /setup; project pages by file name, "

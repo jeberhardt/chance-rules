@@ -192,6 +192,13 @@ Saving needs the Pi to be online.
 | Min. confidence | 0.6 | Below this it says "Not sure about…" instead of guessing |
 | Die corner | read from band sticker | Set to *random* to use a plain pip die |
 
+**The button.** A push button with one leg on GPIO17 (physical pin 11) and the other on GND
+empties the grid on `chance_rules.html`: the tiles swing out and each throw
+then fills in the tile it lands on. (*New grid* or R fills it with random tiles again.) Set `"button_pin"`
+in `data/config.json` to another GPIO number, or to `null` for no button, and restart.
+`python3 button_test.py` checks the wiring on its own (stop the server first: only one
+program can watch the pin).
+
 Settings are saved in `data/config.json`, labelled photos in `data/samples/`,
 and the trained model in `data/model.pkl`. Back up `data/` and you keep everything.
 

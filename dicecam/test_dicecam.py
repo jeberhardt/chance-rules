@@ -371,6 +371,26 @@ class TestSanityGrid:
 
 
 @pytest.mark.dicecam
+def test_button_press_sends_clear_to_the_pages():
+    gpiozero = pytest.importorskip("gpiozero")
+    from gpiozero.pins.mock import MockFactory
+    old = gpiozero.Device.pin_factory
+    gpiozero.Device.pin_factory = MockFactory()
+    try:
+        bus = server.Broadcaster()
+        q = bus.add()
+        button = server.watch_button(17, bus)
+        pin = gpiozero.Device.pin_factory.pin(17)
+        pin.drive_low()                          # pressed: the pin goes to GND
+        msg = q.get(timeout=2).decode()
+        assert msg.startswith("event: button\n") and '"action": "clear"' in msg
+        pin.drive_high()
+        button.close()
+    finally:
+        gpiozero.Device.pin_factory = old
+
+
+@pytest.mark.dicecam
 def test_sticker_sheet_is_valid_svg():
     import xml.etree.ElementTree as ET
     root = ET.fromstring(server.stickers_svg(dict(server.DEFAULTS)))

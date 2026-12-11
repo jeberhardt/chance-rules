@@ -81,7 +81,7 @@ body.throws-open { padding-left: var(--panel-w); }
 <div class="wrap">
   <header>
     <h1>Chance Rules · dice tiles</h1>
-    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them: six in the outermost gap, down to one next to the corner. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with its six small gold circles, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with a single gold circle beside it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away).</p>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them: six in the outermost gap, down to one next to the corner. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with its six small gold circles, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with a single gold circle beside it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away). The button by the tray empties the grid; each throw then fills in the tile it lands on, and <b>New grid</b> or <b>R</b> fills it with random tiles again.</p>
   </header>
 
   <figure>
@@ -166,6 +166,10 @@ let tileSize, tileWidth, offsetX = 0, offsetY = 0;
 
 // Random values for each cell, picked once per tile. Cell = row * columns + column.
 let tileTurns, tileBands, tileGolds, tileDelays;
+// true for a cell with no tile: the button empties the grid, and each throw
+// then fills the cell it lands on.
+let tileEmpty;
+let gridEmpty = false;       // the grid was emptied: new columns or rows stay empty too
 // true for a tile set by a camera throw: its bands always count in from the
 // outside, whatever Reverse bands says, so a thrown 6 is the outermost band.
 let tileOutside;
@@ -205,13 +209,16 @@ function layoutGrid() {
   if (w !== width || h !== height) resizeCanvas(w, h, true);
 }
 
-function newGrid() {
+// empty: no tiles, the cells wait for throws (the button); otherwise random tiles
+function newGrid(empty = false) {
   layoutGrid();
+  gridEmpty = empty;
 
   const n = rows * columns;
   tileTurns = new Array(n); tileBands = new Array(n);
   tileGolds = new Array(n); tileDelays = new Array(n);
   tileOutside = new Array(n).fill(false);
+  tileEmpty = new Array(n).fill(empty);
   hasOldTile = new Array(n).fill(false);
   oldTurns = new Array(n); oldBands = new Array(n).fill(1);
   oldGolds = new Array(n); oldElapsed = new Array(n).fill(0);
@@ -229,6 +236,25 @@ function newGrid() {
   document.getElementById('more-cols').disabled = columns >= MAX_CELLS;
   document.getElementById('fewer-rows').disabled = rows <= MIN_CELLS;
   document.getElementById('more-rows').disabled = rows >= MAX_CELLS;
+  loop();
+}
+
+// The button: every tile showing swings out, as when a cell is clicked, and
+// the grid stays empty until throws fill it.
+function clearGrid() {
+  const now = millis() - gridStartTime;
+  for (let cell = 0; cell < tileBands.length; cell++) {
+    const elapsed = now - tileDelays[cell];
+    hasOldTile[cell] = elapsed > 0 && !tileEmpty[cell];
+    oldTurns[cell] = tileTurns[cell];
+    oldBands[cell] = tileBands[cell];
+    oldGolds[cell] = tileGolds[cell];
+    oldElapsed[cell] = elapsed;
+    oldOutside[cell] = tileOutside[cell];
+    tileEmpty[cell] = true;
+    tileDelays[cell] = now;
+  }
+  gridEmpty = true;
   loop();
 }
 
@@ -251,9 +277,11 @@ function draw() {
       const elapsed = timeSinceStart - tileDelays[cell];
 
       if (elapsed >= D.swingDuration(oldBands[cell])) hasOldTile[cell] = false;
-      const swinging = elapsed < D.swingDuration(tileBands[cell]) || hasOldTile[cell];
+      const arriving = !tileEmpty[cell] && elapsed < D.swingDuration(tileBands[cell]);
+      const swinging = arriving || hasOldTile[cell];
       if (swinging) allSettled = false;
       if (elapsed <= 0 && !hasOldTile[cell]) continue;   // not started: cell stays empty
+      if (tileEmpty[cell] && !hasOldTile[cell]) continue; // emptied, waiting for a throw
 
       const x = offsetX + column * tileWidth;
       const y = offsetY + row * tileSize;
@@ -270,8 +298,10 @@ function draw() {
         const a = D.leavingAngles(elapsed, oldElapsed[cell], oldBands[cell]);
         drawTileInCell(x, y, oldTurns[cell], oldBands[cell], oldGolds[cell], a, oldOutside[cell]);
       }
-      const a = D.arrivingAngles(elapsed, tileBands[cell]);
-      drawTileInCell(x, y, tileTurns[cell], tileBands[cell], tileGolds[cell], a, tileOutside[cell]);
+      if (!tileEmpty[cell]) {
+        const a = D.arrivingAngles(elapsed, tileBands[cell]);
+        drawTileInCell(x, y, tileTurns[cell], tileBands[cell], tileGolds[cell], a, tileOutside[cell]);
+      }
 
       if (swinging) drawingContext.restore();
     }
@@ -364,7 +394,7 @@ function cellPressed() {
 // A throw of the real die passes the bands and turns it read; gold stays random.
 function swapTile(cell, startTime, die) {
   const elapsed = startTime - tileDelays[cell];
-  const showing = elapsed > 0;
+  const showing = elapsed > 0 && !tileEmpty[cell];
   hasOldTile[cell] = showing;
   oldTurns[cell] = tileTurns[cell];
   oldBands[cell] = tileBands[cell];
@@ -373,6 +403,7 @@ function swapTile(cell, startTime, die) {
   oldOutside[cell] = tileOutside[cell];
   randomiseTile(cell);
   tileOutside[cell] = !!die;
+  tileEmpty[cell] = false;
   if (die) { tileBands[cell] = die.bands; tileTurns[cell] = die.turns; }
   tileDelays[cell] = startTime;
 }
@@ -383,13 +414,13 @@ function changeColumns(delta) {
   const n = clampCells(columns + delta);
   if (n === columns) return;
   columns = n;
-  newGrid();
+  newGrid(gridEmpty);
 }
 function changeRows(delta) {
   const n = clampCells(rows + delta);
   if (n === rows) return;
   rows = n;
-  newGrid();
+  newGrid(gridEmpty);
 }
 
 function requestSave() {
@@ -568,6 +599,13 @@ function connectCamera() {
     showCameraLine(s.state === 'done' && lastCameraThrow ? lastCameraThrow : s.message);
   });
   es.addEventListener('throw', e => cameraThrow(JSON.parse(e.data)));
+  // the button by the tray (dicecam's button_pin) empties the grid for new throws
+  es.addEventListener('button', e => {
+    if (JSON.parse(e.data).action !== 'clear') return;
+    clearGrid();
+    lastCameraThrow = '';
+    showCameraLine('Button: grid cleared. Throw the die.');
+  });
 }
 connectCamera();
 </script>
