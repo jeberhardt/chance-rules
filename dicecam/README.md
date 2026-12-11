@@ -76,6 +76,8 @@ dicecam/
   model.py          the face classifier (train / predict)
   sim.py            fake camera photos for testing (--sim)
   install.sh        installs the packages and a service that starts at boot
+  pitft_qr.py       draws a QR code on the PiTFT screen
+  pitft-qr.service  shows the QR code at boot (install.sh --qr)
   dicecam.service   the service (install.sh fills in the folder and user)
   static/
     index.html      the grid page
@@ -129,6 +131,19 @@ the port the installed dicecam service uses (its `--port`, else 8000). That inst
 restarts it if it drops. Logs: `journalctl -u dicecam-ngrok -f`.
 To have the QR codes point there too, set `"share_base":
 "https://<your-domain>.ngrok-free.app/tiles"` in `data/sanity.json`.
+
+### A QR code on the PiTFT at boot
+
+```bash
+./install.sh --qr                    # http://chance-rules.eberhardt.ca
+./install.sh --qr https://example.com # or another address
+```
+
+That installs `pitft-qr.service` as a user service (no `sudo` needed, as long
+as lingering is on: `loginctl show-user $USER -p Linger`), which runs `pitft_qr.py` at every boot to
+show the code on the Adafruit PiTFT 3.5". If the screen's driver isn't ready
+yet, it tries again every 2 seconds. Logs: `journalctl --user -u pitft-qr`. To turn
+it off: `systemctl --user disable pitft-qr`, then `python3 pitft_qr.py --clear`.
 
 ## First-time setup (about 15 minutes, plus throwing)
 

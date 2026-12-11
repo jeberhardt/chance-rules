@@ -6,6 +6,8 @@
 #       which serves the dicecam port (default: the --port in the installed
 #       dicecam service, else 8000) at https://<domain> (your static domain from
 #       dashboard.ngrok.com/domains) and starts at boot
+#   ./install.sh --qr [url]   only set up the service that shows a QR code for
+#       url (default: http://chance-rules.eberhardt.ca) on the PiTFT at boot
 set -euo pipefail
 cd "$(dirname "$0")"
 DIR="$(pwd)"
@@ -26,6 +28,25 @@ if [ "${1:-}" = "--ngrok" ]; then
   echo "Done. Port $PORT is at https://$DOMAIN and the tunnel starts at boot."
   echo "  Logs:     journalctl -u dicecam-ngrok -f"
   echo "  Stop it:  sudo systemctl disable --now dicecam-ngrok"
+  exit 0
+fi
+
+if [ "${1:-}" = "--qr" ]; then
+  URL="${2:-http://chance-rules.eberhardt.ca}"
+  # A user service: needs no sudo, and starts at boot because of lingering.
+  python3 -c "import qrcode, PIL, numpy" 2>/dev/null ||
+    sudo apt-get install -y python3-qrcode python3-pil python3-numpy
+  [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" = yes ] ||
+    sudo loginctl enable-linger "$USER"
+  mkdir -p ~/.config/systemd/user
+  sed -e "s|@DIR@|$DIR|g" -e "s|@URL@|$URL|g" pitft-qr.service > ~/.config/systemd/user/pitft-qr.service
+  systemctl --user daemon-reload
+  systemctl --user enable pitft-qr.service
+  systemctl --user restart pitft-qr.service
+  echo
+  echo "Done. The PiTFT shows a QR code for $URL, and again at every boot."
+  echo "  Logs:     journalctl --user -u pitft-qr"
+  echo "  Stop it:  systemctl --user disable pitft-qr && python3 pitft_qr.py --clear"
   exit 0
 fi
 

@@ -1,0 +1,17 @@
+[Unit]
+Description=QR code for @URL@ on the PiTFT screen
+After=local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+WorkingDirectory=@DIR@
+ExecStart=/usr/bin/python3 @DIR@/pitft_qr.py @URL@
+# The PiTFT driver can come up after this starts; pitft_qr.py then exits with
+# an error, so try again until the screen is there.
+Restart=on-failure
+RestartSec=2
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target
