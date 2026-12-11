@@ -528,7 +528,6 @@ function flipTurns(turns) {
 function cameraThrow(t) {
   const w = t.white;
   if (!tileBands || !w) return;
-  restartIdleTimer();          // a throw stops the auto tiles until it goes quiet again
   const x = CAMERA_FLIP_X ? 1 - w.x : w.x;
   const y = CAMERA_FLIP_Y ? 1 - w.y : w.y;
   const column = Math.min(columns - 1, Math.max(0, Math.floor(x * columns)));
@@ -542,11 +541,15 @@ function cameraThrow(t) {
   const corner = CORNERS[turns];
   const cell = row * columns + column;
   // The same face, corner and cell as the last throw, with that tile still
-  // showing there: the camera saw the same throw twice, so leave it be.
+  // showing there: the camera saw the same throw twice, so leave it be. It
+  // doesn't count as someone playing either: the camera re-reads a die left in
+  // the tray when it is nudged or loses sight of the tray, and those repeats
+  // mustn't keep holding off the auto tiles.
   const key = `${cell}:${face}:${turns}`;
   if (key === lastThrowKey && !tileEmpty[cell] && tileOutside[cell] &&
       tileBands[cell] === bands && tileTurns[cell] === turns) return;
   lastThrowKey = key;
+  restartIdleTimer();          // a throw stops the auto tiles until it goes quiet again
   swapTile(cell, millis() - gridStartTime, { bands, turns });
   loop();
   lastCameraThrow = `Dice camera: throw ${t.n} → row ${row + 1}, col ${column + 1}, face ${face} → ${bands} band${bands === 1 ? '' : 's'} from ${corner}`;
@@ -652,6 +655,8 @@ function restartIdleTimer() {
 }
 
 function autoTile() {
+  // the next turn is set first, so an error in this one can't stop the auto tiles
+  idleTimer = setTimeout(autoTile, AUTO_MIN_MS + Math.random() * (AUTO_MAX_MS - AUTO_MIN_MS));
   if (tileBands) {
     const empty = [];
     for (let cell = 0; cell < tileEmpty.length; cell++) if (tileEmpty[cell]) empty.push(cell);
@@ -669,7 +674,6 @@ function autoTile() {
       loop();
     }
   }
-  idleTimer = setTimeout(autoTile, AUTO_MIN_MS + Math.random() * (AUTO_MAX_MS - AUTO_MIN_MS));
 }
 restartIdleTimer();
 
