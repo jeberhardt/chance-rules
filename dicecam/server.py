@@ -32,6 +32,7 @@ import os
 import queue
 import random
 import socket
+import sys
 import threading
 import time
 import traceback
@@ -57,14 +58,13 @@ ROOT_FILES = {"/tiles": "chance_rules_ratio.html", "/chance_rules_ratio.html": "
               "/dice-tiles-design.js": "dice-tiles-design.js"}
 SAMPLES = os.path.join(DATA, "samples")
 CONFIG = os.path.join(DATA, "config.json")
-REFERENCE = os.path.join(DATA, "reference.png")   # camera picture when the corners were tapped
 SANITY_FILE = os.path.join(DATA, "sanity.json")   # holds the write token: never served
 RECENT_THROWS = 16                    # throws kept for /log; older ones are dropped
 
 DEFAULTS = {
     "corners": None,        # tray's inner corners in the camera picture: TL, TR, BR, BL
-                            # (kept on the tray by follow_camera when the camera moves)
-    "ref_corners": None,    # the corners as tapped, in data/reference.png
+                            # (follow_camera keeps them on the tray when the camera moves)
+    "corners_found": False, # the corners are on the tray's found outline, not just as tapped
     "tray_px": 600,         # side of the squared-up tray image the vision works on
     "tray_mm": 127.3,       # inner side of the real tray (6 cells of 21.2 mm)
     "die_mm": 16,           # side of the real die
@@ -302,13 +302,12 @@ class Tracker:
 
 
 # ---- the vision loop -----------------------------------------------------------
-ALIGN_EVERY_S = 2.0         # how often to check whether the camera has moved
-ALIGN_MIN_SCORE = 0.93      # a weaker match than this: the tray isn't in view (real frames: ~0.98)
-ALIGN_CLEAR_SCORE = 0.975   # a match this good moves the corners when seen twice (real frames: ~0.99)
-ALIGN_WEAK_SEEN = 10        # a weaker one only when seen this many checks in a row (20 s)
-ALIGN_LOST_AFTER = 3        # checks in a row with no match before reading stops
+ALIGN_EVERY_S = 1.0         # how often to look for the tray
+ALIGN_LOST_AFTER = 2        # looks in a row that can't find it before reading stops
 ALIGN_MIN_SHIFT_PX = 1.5    # smaller moves of the corners are ignored
-ALIGN_AGREE_PX = 2.0        # two checks agree on a move if their corners are this close
+ALIGN_AGREE_PX = 2.0        # two looks agree on a move if their corners are this close
+SNAP_PX = 40.0              # a tapped corner this close to the found one is taken as it
+MOVED_NOTE_S = 4.0          # how long the pages say "Camera moved"
 REFOCUS_SHIFT_PX = 10.0     # a bigger move than this refocuses the lens
 
 
@@ -334,11 +333,10 @@ class DiceCam:
         self.throws = 0
         self.recent = deque(maxlen=RECENT_THROWS)   # the latest throws, oldest first, for /log
         self.pending = {}         # captured crops waiting for a label
-        self.reference = cv2.imread(REFERENCE) if os.path.exists(REFERENCE) else None
-        self.move = None          # last camera move found: reference -> now
-        self.candidate = None     # corners from a move not yet seen often enough to apply
-        self.seen = 0             # checks in a row that agreed on the candidate
-        self.lost = 0             # alignment checks in a row that couldn't find the tray
+        self.candidate = None     # corners found once, applied when found again
+        self.lost = 0             # looks in a row that couldn't find the tray
+        self.why_lost = ""
+        self.moved_at = 0.0       # when the corners last followed the tray
         self.focused_at = cfg.get("corners")   # where the lens last focused (PiCamera does at start)
         bg = os.path.join(DATA, "background.png")
         if os.path.exists(bg):
@@ -370,8 +368,14 @@ class DiceCam:
             self.background = None
 
     def calibrate(self, corners):
-        self.cfg["corners"] = corners
-        self.set_reference(corners)
+        """Tapped corners, snapped to the tray's outline when it's found near them."""
+        with self.lock:
+            frame = self.raw
+        found = vision.find_tray(frame, corners)[0] if frame is not None else None
+        snap = found is not None and _shift(found, corners) < SNAP_PX
+        self.cfg["corners"] = [[round(x, 2), round(y, 2)] for x, y in found] if snap else corners
+        self.cfg["corners_found"] = snap
+        self.candidate, self.lost = None, 0
         save_config(self.cfg)
         self._set_homography()
         self.background = None
@@ -384,64 +388,64 @@ class DiceCam:
         self.focused_at = self.cfg.get("corners")
 
     # ---- keeping the corners on the tray when the camera is nudged or the lid
-    # is shut and opened: each check compares the picture with the one taken
-    # when the corners were tapped, finds how it moved and moves the corners.
-    def set_reference(self, corners):
-        """Remember the picture that goes with these corners (none yet: no-op)."""
-        with self.lock:
-            f = self.raw
-        if f is None:
-            return
-        self.reference = f.copy()
-        self.cfg["ref_corners"] = [list(map(float, p)) for p in corners]
-        self.move = self.candidate = None
-        self.lost = 0
-        os.makedirs(DATA, exist_ok=True)
-        cv2.imwrite(REFERENCE, self.reference)
-
+    # tilted: each look finds the light tray in the black platform and puts the
+    # corners on its outline. Tapped corners say which corner is which, and stay
+    # put whenever the tray can't be found.
     def check_alignment(self, frame):
-        """One check. Moves the corners when the same move is seen in a row:
-        twice for a clear match, ALIGN_WEAK_SEEN times for a weak one (a hand
-        over the tray matches weakly, but doesn't stay put). Returns what it did:
+        """One look. Moves the corners when two looks in a row agree on where
+        the tray is (one could catch the camera mid-move). Returns what it did:
         "still", "moved", "unsure" or "lost"."""
-        ref_c = self.cfg.get("ref_corners")
-        if self.reference is None or not ref_c or self.reference.shape != frame.shape:
-            if self.cfg.get("corners"):
-                # no reference yet (or the picture size changed): trust the corners as they are
-                with self.lock:
-                    self.raw = frame
-                self.set_reference(self.cfg["corners"])
-                save_config(self.cfg)
-            return "still"
-        H, score = vision.find_move(self.reference, frame, ref_c, self.move)
-        if H is None or score < ALIGN_MIN_SCORE:
+        found, why = vision.find_tray(frame, self.cfg["corners"])
+        if found is None:
             self.lost += 1
             self.candidate = None
+            if self.lost == ALIGN_LOST_AFTER:
+                self.why_lost = why
+                print(f"can't see the tray: {why}", flush=True)
             return "lost" if self.lost >= ALIGN_LOST_AFTER else "unsure"
+        if self.lost >= ALIGN_LOST_AFTER:
+            print("tray in view again", flush=True)
         self.lost = 0
-        self.move = H
-        new = vision.move_corners(ref_c, H)
-        if _shift(new, self.cfg["corners"]) < ALIGN_MIN_SHIFT_PX:
+        if _shift(found, self.cfg["corners"]) < ALIGN_MIN_SHIFT_PX:
             self.candidate = None
             return "still"
-        if self.candidate is None or _shift(new, self.candidate) > ALIGN_AGREE_PX:
-            self.candidate, self.seen = new, 0
-        self.seen += 1
-        if self.seen < (2 if score >= ALIGN_CLEAR_SCORE else ALIGN_WEAK_SEEN):
+        if self.candidate is None or _shift(found, self.candidate) > ALIGN_AGREE_PX:
+            self.candidate = found
             return "unsure"
-        moved = _shift(new, self.cfg["corners"])
+        moved = _shift(found, self.cfg["corners"])
         self.candidate = None
-        self.cfg["corners"] = [[round(x, 2), round(y, 2)] for x, y in new]
+        old_H = self.H
+        self.cfg["corners"] = [[round(x, 2), round(y, 2)] for x, y in found]
+        snapping = not self.cfg.get("corners_found")
+        self.cfg["corners_found"] = True
         save_config(self.cfg)
         self._set_homography()
+        if snapping:
+            # from tapped corners onto the tray's outline: the same picture, other
+            # points, so the empty-tray photo must be re-squared to match. (After a
+            # camera move the corners stay on the same points and it still fits.)
+            self._carry_background(old_H)
         self.tracker = Tracker()
-        print(f"camera moved {moved:.1f} px (match {score:.3f}): tray corners followed it", flush=True)
-        if self.focused_at is None or _shift(new, self.focused_at) > REFOCUS_SHIFT_PX:
+        self.moved_at = time.time()
+        print(f"camera moved {moved:.1f} px: tray corners followed it", flush=True)
+        if self.focused_at is None or _shift(found, self.focused_at) > REFOCUS_SHIFT_PX:
             self.refocus()
         return "moved"
 
+    def _carry_background(self, old_H):
+        """Re-square the empty-tray photo for corners moved to other points
+        on the same picture, so it needn't be taken again."""
+        bg = self.background
+        if bg is None or old_H is None or self.H is None:
+            return
+        M = old_H @ np.linalg.inv(self.H)            # new tray view -> old tray view
+        self.background = cv2.warpPerspective(bg, M, (self.S, self.S), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                              borderMode=cv2.BORDER_REPLICATE)
+        os.makedirs(DATA, exist_ok=True)
+        cv2.imwrite(os.path.join(DATA, "background.png"), self.background)
+
     def follow_camera(self):
-        """Background thread: check the alignment every ALIGN_EVERY_S."""
+        """Background thread: look for the tray every ALIGN_EVERY_S."""
         while True:
             time.sleep(ALIGN_EVERY_S)
             with self.lock:
@@ -502,8 +506,8 @@ class DiceCam:
                 self._status("calibrate", "Open /setup and tap the tray's four corners.")
             elif self.lost >= ALIGN_LOST_AFTER:
                 self.tracker = Tracker()
-                self._status("lost", "Can't see the tray: is something over it, the lid shut or the lens covered? "
-                                     "If the camera was moved a lot, tap the corners again in /setup.")
+                self._status("lost", f"Can't see the tray ({self.why_lost}). Is something over it, or the lid "
+                                     "shut? It carries on when the tray is back in view.")
             elif background is None:
                 with self.lock:
                     self.tray = vision.warp(frame, H, self.S)
@@ -514,6 +518,8 @@ class DiceCam:
                 except Exception as e:      # one bad frame must not stop the camera
                     traceback.print_exc()
                     self._status("error", f"Vision: {e}")
+                if time.time() - self.moved_at < MOVED_NOTE_S:
+                    self.status["message"] = "Camera moved: found the tray again. " + self.status["message"]
             if time.time() - last_status > 0.3:
                 self.bus.send("status", self.public_status())
                 last_status = time.time()
@@ -996,7 +1002,7 @@ def make_handler(app, bus):
                     return self._json({"ok": True})
                 if u.path == "/api/config":
                     for k, v in b.items():
-                        if k in DEFAULTS and k not in ("corners", "ref_corners"):
+                        if k in DEFAULTS and k not in ("corners",):
                             app.cfg[k] = type(DEFAULTS[k])(v) if DEFAULTS[k] is not None else v
                     save_config(app.cfg)
                     app._set_homography()
@@ -1033,6 +1039,7 @@ def main():
     g.add_argument("--sim", action="store_true", help="fake camera photos")
     g.add_argument("--usb", type=int, metavar="N", help="USB webcam number")
     a = ap.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)     # log lines reach the journal when they happen
 
     cfg = load_config()
     try:

@@ -370,104 +370,82 @@ def band_corner(crop, sizes=(0.80, 0.86, 0.92)):
     return k, float(best[k]), float(best[k] - np.sort(best)[-2])
 
 
-# ---- keeping the tapped corners on the tray when the camera moves -----------------
-ALIGN_SCALE = 0.25      # the alignment works on a quarter-size grey picture
+# ---- finding the tray in the camera picture -----------------------------------------
+# The tray is light (white walls, grey floor) and sits in a black platform, so its
+# outline is the edge of the biggest bright patch. Finding it in every check keeps
+# the corners on the tray however the camera is nudged or the lid tilted.
+
+def _side_lines(pts, quad, near=6.0):
+    """A straight line fitted along each side of the rough quad, from the
+    outline points in the side's middle 80% (the corners are rounded off).
+    Also how many of those points lie within 3 px of their line."""
+    lines, straight = [], []
+    for i in range(4):
+        a, b = quad[i], quad[(i + 1) % 4]
+        L = np.linalg.norm(b - a)
+        u = (b - a) / L
+        n = np.array([-u[1], u[0]])
+        along, off = (pts - a) @ u, (pts - a) @ n
+        side = pts[(along > 0.1 * L) & (along < 0.9 * L) & (np.abs(off) < 40)]
+        if len(side) < 20:
+            return None, 0.0
+        close = side[np.abs((side - a) @ n) < near]
+        if len(close) < 20:
+            return None, 0.0
+        vx, vy, x0, y0 = cv2.fitLine(close.astype(np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+        d, p0 = np.array([vx, vy]), np.array([x0, y0])
+        lines.append((p0, d))
+        dist = np.abs((side - p0) @ np.array([-d[1], d[0]]))
+        straight.append((dist < 3).mean())
+    return lines, min(straight)
 
 
-def _grey(frame, scale):
-    g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
-    g = cv2.resize(g, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    return cv2.GaussianBlur(g, (5, 5), 0).astype(np.float32)
+def _cross(l1, l2):
+    (p1, d1), (p2, d2) = l1, l2
+    s = np.linalg.solve(np.array([d1, -d2]).T, p2 - p1)
+    return p1 + s[0] * d1
 
 
-def align_mask(corners, shape, scale, grow=0.35, floor=0.75):
-    """What the alignment compares: a ring of the tray's walls, rim and the case
-    around them. The far background (the room, people beside the table) is
-    left out, and so is the middle of the floor, where hands and dice go and
-    which, being plain, says little about where the camera is."""
-    c = np.float32(corners) * scale
-    mid = c.mean(axis=0)
-    m = np.zeros(shape[:2], np.uint8)
-    cv2.fillConvexPoly(m, np.int32(np.round((c - mid) * (1 + grow) + mid)), 255)
-    cv2.fillConvexPoly(m, np.int32(np.round((c - mid) * floor + mid)), 0)
-    return m
+def in_order_of(found, like):
+    """found's corners renumbered to match like (TL, TR, BR, BL), whichever way round they came."""
+    found = np.asarray(found, float)
+    options = [np.roll(f, -k, axis=0) for f in (found, found[::-1]) for k in range(4)]
+    return min(options, key=lambda o: np.linalg.norm(o - np.asarray(like, float), axis=1).sum())
 
 
-def _scaled(M, scale):
-    """A homography between small pictures, as one between full-size pictures."""
-    D = np.diag([scale, scale, 1.0])
-    return np.linalg.inv(D) @ M @ D
+MIN_STRAIGHT = 0.85     # share of each side's outline that must lie on its line
 
 
-def _features_guess(r, c, mask):
-    """Rough homography ref -> cur from matched ORB features, for a big move
-    (the lid shut and opened again). None when there's too little to match."""
-    orb = cv2.ORB_create(1500)
-    k1, d1 = orb.detectAndCompute(r.astype(np.uint8), mask)
-    k2, d2 = orb.detectAndCompute(c.astype(np.uint8), None)
-    if d1 is None or d2 is None or len(k1) < 12 or len(k2) < 12:
-        return None
-    m = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(d1, d2)
-    if len(m) < 12:
-        return None
-    a = np.float32([k1[x.queryIdx].pt for x in m])
-    b = np.float32([k2[x.trainIdx].pt for x in m])
-    M, inl = cv2.findHomography(a, b, cv2.RANSAC, 3.0)
-    if M is None or inl.sum() < 12:
-        return None
-    return M
-
-
-def _ecc(r, c, mask, M):
-    """Refine M by matching brightness patterns (ECC). Affine, not a full
-    perspective fit: on a mostly plain tray the extra freedom drifts."""
-    crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 200, 1e-6)
-    try:
-        cc, A = cv2.findTransformECC(r, c, np.float32(M[:2] / M[2, 2]), cv2.MOTION_AFFINE, crit, mask, 5)
-    except cv2.error:            # didn't converge
-        return 0.0, None
-    return float(cc), np.vstack([A, [0, 0, 1]]).astype(np.float64)
-
-
-MIN_CONTRAST = 0.4      # the picture must keep this share of the reference's contrast
-
-
-def find_move(ref, cur, corners, guess=None, scale=ALIGN_SCALE):
-    """How the camera picture moved since ref: (H, score), with H mapping a point
-    in ref to the same spot in cur (full-size pixels) and score how well they
-    match, 1.0 perfect. Copes with a change of light; a dark or covered
-    picture (lid shut, hand over the lens) gives (None, 0.0).
-    guess: the last H found, tried first."""
-    r, c = _grey(ref, scale), _grey(cur, scale)
-    mask = align_mask(corners, r.shape, scale)
-    if c.std() < MIN_CONTRAST * r[mask > 0].std():
-        return None, 0.0
-    best = (0.0, None)
-    starts = [np.eye(3)] if guess is None else [_scaled(guess, 1 / scale), np.eye(3)]
-    for M in starts + ["features"]:
-        if isinstance(M, str):               # a big move: start from matched features
-            M = _features_guess(r, c, mask)
-            if M is None:
-                break
-        score, M = _ecc(r, c, mask, M)
-        if M is not None and score > best[0]:
-            best = (score, M)
-        if best[0] > 0.98:                   # an ECC false fit scores lower than this
-            break
-    score, M = best
-    if M is None:
-        return None, 0.0
-    last = np.eye(3) if guess is None else guess
-    if max(map(math.dist, move_corners(corners, _scaled(M, scale)), move_corners(corners, last))) < 1.0:
-        return last, score                    # no change since the last check: skip the fine pass
-    # finish on a picture twice as big, for the last pixel or two
-    fine = scale * 2
-    r2, c2 = _grey(ref, fine), _grey(cur, fine)
-    s2, M2 = _ecc(r2, c2, align_mask(corners, r2.shape, fine), _scaled(_scaled(M, scale), 1 / fine))
-    if M2 is not None and s2 >= score - 0.01:
-        return _scaled(M2, fine), s2
-    return _scaled(M, scale), score
-
-
-def move_corners(corners, H):
-    return cv2.perspectiveTransform(np.float32(corners)[None], H)[0].tolist()
+def find_tray(frame, like):
+    """The tray's corners (TL, TR, BR, BL, numbered like `like`, the last known
+    corners) and how sure: (corners, why_not). corners is None when no tray-like
+    shape is in view: lid shut, lens covered, a hand over the rim (it bends a
+    side), or the tray pushed past the picture's edge."""
+    g = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+    if g.std() < 12:
+        return None, "the picture is dark or flat"
+    _, bw = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    bw = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(bw)
+    if n < 2:
+        return None, "nothing bright in view"
+    big = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+    x, y, w, h = st[big, :4]
+    H, W = g.shape
+    if x <= 2 or y <= 2 or x + w >= W - 2 or y + h >= H - 2:
+        return None, "the bright patch runs off the picture"
+    cs, _ = cv2.findContours(np.uint8(lab == big) * 255, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    c = max(cs, key=cv2.contourArea)
+    hull = cv2.convexHull(c)
+    quad = cv2.approxPolyDP(hull, 0.02 * cv2.arcLength(hull, True), True).reshape(-1, 2).astype(float)
+    if len(quad) != 4:
+        return None, f"the bright patch has {len(quad)} sides, not 4"
+    lines, straight = _side_lines(c.reshape(-1, 2).astype(float), quad)
+    if lines is None or straight < MIN_STRAIGHT:
+        return None, "a side isn't straight (something over the rim?)"
+    corners = np.array([_cross(lines[i - 1], lines[i]) for i in range(4)])
+    area = cv2.contourArea(np.float32(corners))
+    expect = cv2.contourArea(np.float32(like))
+    if not 0.6 < area / expect < 1.6:
+        return None, f"the bright patch is {area / expect:.0%} of the tray's size"
+    return in_order_of(corners, like).tolist(), None

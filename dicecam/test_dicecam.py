@@ -377,7 +377,23 @@ def test_sticker_sheet_is_valid_svg():
     assert root.tag.endswith("svg") and root.get("width").endswith("mm")
 
 
-# ---- following the tray when the camera is nudged or the lid shut and opened -------
+# ---- following the tray when the camera is nudged or the lid tilted -----------------
+TRAY = [[400, 180], [1060, 200], [1080, 860], [380, 840]]      # TL, TR, BR, BL in tray_scene
+
+
+def tray_scene(seed=0):
+    """A light grey tray with white walls in a black platform, as the camera sees it."""
+    rng = np.random.default_rng(seed)
+    img = np.clip(rng.normal(28, 6, (960, 1280, 3)), 0, 255).astype(np.uint8)       # textured black
+    cv2.fillConvexPoly(img, np.int32(TRAY), (236, 238, 240))                          # walls and rim
+    c = np.float32(TRAY)
+    floor = (c - c.mean(axis=0)) * 0.86 + c.mean(axis=0)
+    cv2.fillConvexPoly(img, np.int32(floor), (196, 198, 200))                         # the floor
+    cv2.rectangle(img, (600, 400), (690, 490), (120, 40, 20), -1)                     # a blue die
+    img = cv2.GaussianBlur(img, (3, 3), 0)
+    return cv2.add(img, rng.integers(0, 4, img.shape, dtype=np.uint8))
+
+
 def nudged(frame, dx, dy, deg):
     """The picture as a camera moved by (dx, dy) px and turned deg would see it,
     and the move as a homography."""
@@ -388,26 +404,27 @@ def nudged(frame, dx, dy, deg):
     return cv2.warpPerspective(frame, T, (w, h), borderMode=cv2.BORDER_REPLICATE), T
 
 
-@pytest.fixture
-def sim_scene():
-    random.seed(1)
-    np.random.seed(1)
-    cam = SimCamera(size=(1280, 960))
-    return cam.frame(False), cam.frame(False), cam.corners     # reference, a later frame, corners
+def moved(corners, T):
+    return cv2.perspectiveTransform(np.float32(corners)[None], T)[0].tolist()
+
+
+def off_by(a, b):
+    return max(math.dist(p, q) for p, q in zip(a, b))
+
+
+TAPPED = [[x + dx, y + dy] for (x, y), (dx, dy) in zip(TRAY, [(6, -5), (-4, 7), (5, 4), (-7, -3)])]
 
 
 @pytest.fixture
-def follower(sim_scene, tmp_path, monkeypatch):
-    """A DiceCam with only what check_alignment needs, writing to tmp_path, not data/."""
+def follower(tmp_path, monkeypatch):
+    """A DiceCam with only what check_alignment needs, writing to tmp_path, not data/.
+    Its corners are tapped a few px off the tray."""
     monkeypatch.setattr(server, "DATA", str(tmp_path))
     monkeypatch.setattr(server, "CONFIG", str(tmp_path / "config.json"))
-    monkeypatch.setattr(server, "REFERENCE", str(tmp_path / "reference.png"))
-    ref, _, corners = sim_scene
     app = server.DiceCam.__new__(server.DiceCam)
-    app.cfg = dict(server.DEFAULTS, camera_size=[1280, 960], corners=[list(p) for p in corners])
+    app.cfg = dict(server.DEFAULTS, camera_size=[1280, 960], corners=[list(p) for p in TAPPED])
     app.src, app.lock, app.background = None, threading.Lock(), None
-    app.raw, app.reference, app.move, app.candidate, app.lost = ref, None, None, None, 0
-    app.seen = 0
+    app.candidate, app.lost, app.why_lost, app.moved_at = None, 0, "", 0.0
     app.focused_at = app.cfg["corners"]
     app.refocused = 0
     app.refocus = lambda: setattr(app, "refocused", app.refocused + 1)
@@ -418,59 +435,89 @@ def follower(sim_scene, tmp_path, monkeypatch):
 
 @pytest.mark.dicecam
 class TestFollowCamera:
-    @pytest.mark.parametrize("dx,dy,deg", [(0, 0, 0), (9, -6, 0.7), (60, 35, 3), (-100, 60, -4)])
-    def test_finds_how_the_camera_moved(self, sim_scene, dx, dy, deg):
-        """Up to moves that keep the whole tray rim in the picture (the sim's tray
-        nearly fills it, so a bigger move pushes the rim off the edge)."""
-        ref, later, corners = sim_scene
-        cur, T = nudged(later, dx, dy, deg)
-        H, score = vision.find_move(ref, cur, corners)
-        assert score > server.ALIGN_MIN_SCORE
-        err = max(math.dist(a, b) for a, b in zip(vision.move_corners(corners, H), vision.move_corners(corners, T)))
-        assert err < 1.5, f"corners off by {err:.1f} px"
+    def test_finds_the_tray_outline(self):
+        found, why = vision.find_tray(tray_scene(), TAPPED)
+        assert why is None and off_by(found, TRAY) < 1.0
 
-    def test_lid_shut_or_lens_covered_is_not_a_match(self, sim_scene):
-        ref, later, corners = sim_scene
-        dark = cv2.add((later * 0.03).astype(np.uint8), np.random.randint(0, 4, later.shape, np.uint8))
-        assert vision.find_move(ref, dark, corners) == (None, 0.0)
+    def test_keeps_the_tapped_corner_numbering(self):
+        """Whichever corner was tapped as top-left stays top-left (the tray may
+        be set down any way round)."""
+        turned = TAPPED[1:] + TAPPED[:1]                 # tapped starting from the top-right
+        found, _ = vision.find_tray(tray_scene(), turned)
+        assert off_by(found, TRAY[1:] + TRAY[:1]) < 1.0
 
-    def test_first_check_takes_the_reference_picture(self, follower, sim_scene):
-        assert follower.check_alignment(sim_scene[0]) == "still"
-        assert follower.reference is not None and follower.cfg["ref_corners"] == follower.cfg["corners"]
-        assert os.path.exists(server.REFERENCE)
+    @pytest.mark.parametrize("dx,dy,deg", [(9, -6, 0.7), (60, 35, 3), (-150, 50, -5), (100, -90, 8)])
+    def test_follows_the_camera_however_far_it_moves(self, dx, dy, deg):
+        cur, T = nudged(tray_scene(), dx, dy, deg)
+        found, why = vision.find_tray(cur, TAPPED)
+        assert why is None and off_by(found, moved(TRAY, T)) < 1.0
 
-    def test_moved_camera_moves_the_corners_once_seen_twice(self, follower, sim_scene):
-        ref, later, corners = sim_scene
-        follower.check_alignment(ref)
-        cur, T = nudged(later, 25, -15, 1.5)
-        assert follower.check_alignment(cur) == "unsure"          # one sighting could be a hand
-        assert follower.cfg["corners"] == [list(p) for p in corners]
-        assert follower.check_alignment(cur) == "moved"
-        assert server._shift(follower.cfg["corners"], vision.move_corners(corners, T)) < 1.5
-        assert follower.refocused == 1                               # 25 px is worth refocusing for
+    def test_lid_shut_is_no_tray(self):
+        dark = (tray_scene() * 0.04).astype(np.uint8)
+        assert vision.find_tray(dark, TAPPED)[0] is None
+
+    def test_tray_past_the_edge_of_the_picture_is_no_tray(self):
+        cur, _ = nudged(tray_scene(), 0, 300, 0)
+        assert vision.find_tray(cur, TAPPED) == (None, "the bright patch runs off the picture")
+
+    @pytest.mark.parametrize("colour", [(120, 150, 200), (25, 25, 30)])     # a bare hand, a dark sleeve
+    def test_an_arm_over_the_rim_is_ignored_or_harmless(self, colour):
+        """Either it's refused, or the rest of the rim still gives the right corners."""
+        img = tray_scene()
+        cv2.line(img, (1250, 420), (900, 470), colour, 110)
+        found, why = vision.find_tray(img, TAPPED)
+        assert found is None or off_by(found, TRAY) < 1.5
+
+    def test_corners_snap_to_the_tray_once_seen_twice(self, follower):
+        assert follower.check_alignment(tray_scene()) == "unsure"
+        assert follower.cfg["corners"] == TAPPED
+        assert follower.check_alignment(tray_scene(1)) == "moved"
+        assert off_by(follower.cfg["corners"], TRAY) < 1.0
         assert json.load(open(server.CONFIG))["corners"] == follower.cfg["corners"]
-        assert follower.check_alignment(cur) == "still"
+        assert follower.check_alignment(tray_scene(2)) == "still"
 
-    def test_a_hand_over_the_tray_does_not_move_the_corners(self, follower, sim_scene):
-        ref, later, corners = sim_scene
-        follower.check_alignment(ref)
-        h, w = later.shape[:2]
-        hand = later.copy()
-        cv2.ellipse(hand, (w // 2 + 80, h // 2 - 60), (130, 95), 0, 0, 360, (120, 150, 200), -1)
-        cv2.line(hand, (w // 2 + 80, h // 2 - 60), (w // 2 + 300, h), (110, 140, 190), 170)
-        hand = cv2.GaussianBlur(hand, (31, 31), 0)
-        for _ in range(4):                          # held still over the tray for 8 s
-            follower.check_alignment(hand)          # may say "lost": reading pauses, which is fine
-        assert follower.cfg["corners"] == [list(p) for p in corners]
+    def empty_photo_fits(self, app, frame):
+        S = app.S
+        inner = slice(S // 10, -S // 10)
+        return cv2.absdiff(vision.warp(frame, app.H, S), app.background)[inner, inner].mean() < 2
 
-    def test_lid_shut_stops_reading_and_keeps_the_corners(self, follower, sim_scene):
-        ref, later, corners = sim_scene
-        follower.check_alignment(ref)
-        dark = (later * 0.02).astype(np.uint8)
+    def test_snapping_from_tapped_corners_re_squares_the_empty_tray_photo(self, follower):
+        follower.background = vision.warp(tray_scene(), follower.H, follower.S)   # taken with tapped corners
+        follower.check_alignment(tray_scene())
+        assert follower.check_alignment(tray_scene()) == "moved" and follower.cfg["corners_found"]
+        assert self.empty_photo_fits(follower, tray_scene())
+
+    def test_moved_camera_moves_the_corners_and_the_empty_tray_photo_still_fits(self, follower):
+        follower.check_alignment(tray_scene())
+        follower.check_alignment(tray_scene())                       # on the tray now
+        follower.background = vision.warp(tray_scene(), follower.H, follower.S)
+        cur, T = nudged(tray_scene(), 30, -20, 1.5)
+        follower.check_alignment(cur)
+        assert follower.check_alignment(cur) == "moved"
+        assert off_by(follower.cfg["corners"], moved(TRAY, T)) < 1.0
+        assert follower.refocused == 1                               # 30 px is worth refocusing for
+        assert self.empty_photo_fits(follower, cur)
+
+    def test_tapping_snaps_to_the_tray_straight_away(self, follower):
+        follower.raw = tray_scene()
+        follower.calibrate([list(p) for p in TAPPED])
+        assert off_by(follower.cfg["corners"], TRAY) < 1.0 and follower.cfg["corners_found"]
+
+    def test_tapping_somewhere_else_keeps_the_taps(self, follower):
+        follower.raw = tray_scene()
+        taps = [[x + 80, y + 60] for x, y in TRAY]
+        follower.calibrate(taps)
+        assert follower.cfg["corners"] == taps and not follower.cfg["corners_found"]
+
+    def test_lid_shut_stops_reading_and_keeps_the_corners(self, follower):
+        follower.check_alignment(tray_scene())
+        follower.check_alignment(tray_scene())
+        before = follower.cfg["corners"]
+        dark = (tray_scene() * 0.02).astype(np.uint8)
         results = [follower.check_alignment(dark) for _ in range(server.ALIGN_LOST_AFTER)]
         assert results[-1] == "lost" and set(results[:-1]) <= {"unsure"}
-        assert follower.cfg["corners"] == [list(p) for p in corners]
-        cur, _ = nudged(later, -12, 8, -0.5)                       # lid opened, a little off
+        assert follower.why_lost and follower.cfg["corners"] == before
+        cur, _ = nudged(tray_scene(), -12, 8, -0.5)                 # lid opened, a little off
         follower.check_alignment(cur)
         assert follower.lost == 0
         assert follower.check_alignment(cur) == "moved"
