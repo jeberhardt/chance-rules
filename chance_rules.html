@@ -24,9 +24,17 @@ h1 { font-family: var(--display); font-weight: 700; font-size: 1.9rem; margin: 0
 .lede { margin: 4px 0 0; color: var(--muted); line-height: 1.55; max-width: 72ch; }
 figure { margin: 0; display: grid; gap: 8px; max-width: 100%; }
 figcaption { font-family: var(--display); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
-#stage { max-width: 100%; overflow: auto; }
-#stage canvas { display: block; cursor: pointer; }
-#stage:fullscreen { display: flex; align-items: center; justify-content: center; background: #000; }
+/* the grid, with the QR code to the last save beside it */
+#stage { max-width: 100%; overflow: auto; display: flex; align-items: center; gap: 24px; }
+#stage canvas { display: block; cursor: pointer; flex: none; }
+#stage:fullscreen { justify-content: center; background: #000; }
+#qr { order: 1; flex: none; background: #fff; color: #17181C; border-radius: 10px;
+  padding: 14px 14px 10px; display: grid; gap: 6px; justify-items: center; text-align: center;
+  font: 500 0.9rem var(--body); }
+#qr[hidden] { display: none; }
+/* it's for checking saves: the PiTFT by the tray is where people scan it */
+#stage:fullscreen #qr { display: none; }
+#qr svg { display: block; width: min(30vmin, 260px); height: auto; }
 .controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
 button { font: 500 0.95rem var(--body); background: var(--accent); color: var(--bg); border: 0;
   padding: 10px 18px; border-radius: 6px; cursor: pointer; }
@@ -81,12 +89,12 @@ body.throws-open { padding-left: var(--panel-w); }
 <div class="wrap">
   <header>
     <h1>Chance Rules · dice tiles</h1>
-    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them: six in the outermost gap, down to one next to the corner. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with its six small gold circles, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with a single gold circle beside it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away). The button by the tray empties the grid; each throw then fills in the tile it lands on, and <b>New grid</b> or <b>R</b> fills it with random tiles again. If a minute passes with no throw, a random cell (an empty one first, if any) gets a new random tile every 5 to 10 seconds, until the next throw.</p>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them: six in the outermost gap, down to one next to the corner. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with its six small gold circles, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with a single gold circle beside it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away). The button by the tray empties the grid; each throw then fills in the tile it lands on, and <b>New grid</b> or <b>R</b> fills it with random tiles again. If a minute passes with no throw, a random cell (an empty one first, if any) gets a new random tile every 5 to 10 seconds, until the next throw. Opened from the dice camera, every change is saved to Sanity: the last 16 tiles that changed, in order (a cell changed twice is in it twice), and which cells were empty. The PiTFT screen by the tray shows a QR code linking to the latest save on the site; the same code shows beside the grid for checking, but not in full screen.</p>
   </header>
 
   <figure>
     <figcaption>Tiles</figcaption>
-    <div id="stage"></div>
+    <div id="stage"><div id="qr" hidden><div id="qr-code"></div><span>Scan for the last 16 tiles</span></div></div>
   </figure>
 
   <div class="controls">
@@ -111,6 +119,7 @@ body.throws-open { padding-left: var(--panel-w); }
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script src="dice-tiles-design.js"></script>
 <script>
 // Chance Rules — p5.js port of dice_tiles
@@ -198,9 +207,9 @@ function layoutGrid() {
   const stage = document.getElementById('stage');
   let boxW, boxH;
   if (document.fullscreenElement === stage) {
-    boxW = window.innerWidth; boxH = window.innerHeight;
+    boxW = window.innerWidth - qrSpace(); boxH = window.innerHeight;
   } else {
-    boxW = Math.min(MAX_CANVAS, stage.clientWidth || MAX_CANVAS); boxH = MAX_CANVAS;
+    boxW = Math.min(MAX_CANVAS, (stage.clientWidth || MAX_CANVAS) - qrSpace()); boxH = MAX_CANVAS;
   }
   tileSize = Math.max(1, Math.floor(Math.min(boxW / (columns * PIXEL_ASPECT), boxH / rows)));
   tileWidth = Math.max(1, Math.floor(tileSize * PIXEL_ASPECT));
@@ -211,6 +220,7 @@ function layoutGrid() {
 
 // empty: no tiles, the cells wait for throws (the button); otherwise random tiles
 function newGrid(empty = false) {
+  if (empty) hideQr(false);  // no tiles, so no save to link to; layoutGrid makes the room
   layoutGrid();
   gridEmpty = empty;
 
@@ -228,6 +238,10 @@ function newGrid(empty = false) {
     randomiseTile(cell);
     tileDelays[cell] = Math.random() * D.MAX_DELAY_MS;
   }
+  // every tile is a change, in the order they swing in
+  updates = [];
+  if (!empty) [...tileDelays.keys()].sort((a, b) => tileDelays[a] - tileDelays[b]).forEach(recordUpdate);
+  scheduleSave();
 
   gridStartTime = millis();
   document.getElementById('columns').textContent = columns;
@@ -255,6 +269,8 @@ function clearGrid() {
     tileDelays[cell] = now;
   }
   gridEmpty = true;
+  updates = [];              // nothing to show until a throw: the old save's QR goes too
+  hideQr();
   loop();
 }
 
@@ -406,6 +422,8 @@ function swapTile(cell, startTime, die) {
   tileEmpty[cell] = false;
   if (die) { tileBands[cell] = die.bands; tileTurns[cell] = die.turns; }
   tileDelays[cell] = startTime;
+  recordUpdate(cell);
+  scheduleSave();
 }
 
 // Each change starts a new animated grid; at a limit nothing happens.
@@ -525,6 +543,81 @@ function cameraThrow(t) {
   lastCameraThrow = `Dice camera: throw ${t.n} → row ${row + 1}, col ${column + 1}, face ${face} → ${bands} band${bands === 1 ? '' : 's'} from ${corner}`;
   showCameraLine(lastCameraThrow);
   addThrowToPanel({ n: t.n, time: t.time, row: row + 1, column: column + 1, face, bands, corner });
+}
+
+// ---- auto-save to Sanity -------------------------------------------------
+// After every change to a cell (a throw, a click, an auto tile, a new grid)
+// the page saves the last SAVE_UPDATES changes, oldest first, and the cells
+// that are empty, through the dice camera's server (which holds the Sanity
+// token: POST /api/snapshots). It answers with a short link to the site,
+// shown as a QR code on the PiTFT by the server, and beside the grid here for
+// checking (not in full screen). Changes that come close together are
+// saved together, SAVE_AFTER_MS after the last one.
+const SAVE_UPDATES = 16;
+const SAVE_AFTER_MS = 1000;
+let updates = [];            // changes since the last new or emptied grid, oldest first
+let saveTimer = null, saving = false, saveAgain = false;
+let canSave = /^https?:$/.test(location.protocol);   // a file:// page has no server
+
+function recordUpdate(cell) {
+  updates.push({ cell, row: Math.floor(cell / columns) + 1, col: cell % columns + 1,
+                 bands: tileBands[cell], turns: tileTurns[cell], gold: tileGolds[cell],
+                 outside: reverseBands || tileOutside[cell] });
+  if (updates.length > SAVE_UPDATES) updates.shift();
+}
+
+function scheduleSave() {
+  if (!canSave || !updates.length) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveSnapshot, SAVE_AFTER_MS);
+}
+
+async function saveSnapshot() {
+  if (saving) { saveAgain = true; return; }       // save again once this one is done
+  const empty = [];
+  for (let cell = 0; cell < tileEmpty.length; cell++)
+    if (tileEmpty[cell]) empty.push({ row: Math.floor(cell / columns) + 1, col: cell % columns + 1 });
+  const body = { columns, rows, empty,
+                 updates: updates.filter(u => !tileEmpty[u.cell]).map(({ cell, ...u }) => u) };
+  if (!body.updates.length) return;
+  saving = true;
+  try {
+    const res = await fetch('/api/snapshots', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                body: JSON.stringify(body) });
+    if ([404, 405, 501].includes(res.status)) {   // not the dice camera's server: stop trying
+      canSave = false; throw new Error('this server has no /api/snapshots');
+    }
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || !j.ok) throw new Error(j.error || `the server answered ${res.status}`);
+    if (updates.length) showQr(j.url);           // unless the grid was emptied meanwhile
+  } catch (e) {
+    console.warn('Not saved to Sanity:', e);
+    setStatus('Not saved: ' + e.message);
+  }
+  saving = false;
+  if (saveAgain) { saveAgain = false; saveSnapshot(); }
+}
+
+function showQr(url) {
+  const qr = qrcode(0, 'L');                     // L: the fewest modules, the biggest squares
+  qr.addData(url);
+  qr.make();
+  const box = document.getElementById('qr');
+  document.getElementById('qr-code').innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
+  box.title = url;
+  if (box.hidden) { box.hidden = false; refit(); }   // the grid makes room for it
+}
+function hideQr(refitNow = true) {
+  const box = document.getElementById('qr');
+  if (box.hidden) return;
+  box.hidden = true;
+  if (refitNow) refit();
+}
+// Width the QR code takes beside the grid, gap included (0 while hidden,
+// and in full screen, where it isn't shown).
+function qrSpace() {
+  const box = document.getElementById('qr');
+  return box.hidden || document.fullscreenElement ? 0 : box.offsetWidth + 24;
 }
 
 // ---- auto tiles when nobody throws ----------------------------------------

@@ -115,6 +115,18 @@ def draw_rotated(args, w, h, fg, bg):
     return img.rotate(-args.rotate, expand=True) if args.rotate else img
 
 
+def show(data, name="hx8357", rotate=90, shift_x=OFFSET_X, shift_y=OFFSET_Y, size=SIZE):
+    """Draw a QR code for `data` on the PiTFT, as `pitft_qr.py <data>` does
+    with its defaults. For server.py, which shows each save's link here.
+    Raises OSError (or SystemExit, from find_fb) when there's no screen."""
+    n = find_fb(name)
+    w, h, bpp, stride = fb_info(n)
+    args = argparse.Namespace(data=data, rotate=rotate, shift_x=shift_x, shift_y=shift_y, size=size)
+    img = draw_rotated(args, w, h, "black", "white")
+    with open(f"/dev/fb{n}", "r+b") as f:
+        f.write(to_fb_bytes(img, bpp, stride))
+
+
 def main():
     p = argparse.ArgumentParser(description="Show a QR code on the PiTFT.")
     p.add_argument("data", nargs="?", help="Text or URL to encode")

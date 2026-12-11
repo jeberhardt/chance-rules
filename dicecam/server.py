@@ -848,6 +848,123 @@ def get_grid(gid):
     return sanity_call("query", params={"query": q, "$id": json.dumps(gid)})["result"]
 
 
+# ---- snapshots: chance_rules.html's auto-save ------------------------------
+# chance_rules.html saves after every change to a cell: the last 16 changes,
+# oldest first (a cell changed twice is in it twice), and which cells were
+# empty at the time (they have no change listed). The public site
+# (index.html) replays it from http://chance-rules.eberhardt.ca/?<id>.
+#   { _id: <5 letters/digits>, _type: "tileSnapshot", savedAt, columns, rows,
+#     updates: [{ row, col, bands, turns, gold: [r, g, b], outside }],
+#     empty: [{ row, col }] }                                  row/col from 1
+# outside: the bands count in from the far side (a 1 is the outermost band).
+# The server shows each save's link as a QR code on the PiTFT (TftQr).
+# The id is random and as short as it can be, to keep the QR code small;
+# Sanity refuses an id that is taken, and then another is tried.
+SNAPSHOT_UPDATES = 16
+SNAPSHOT_ID_LEN = 5                   # 62^5: about 900 million ids
+SNAPSHOT_ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+SITE_URL = "http://chance-rules.eberhardt.ca/"   # data/sanity.json "site_url" overrides
+
+
+def clean_snapshot(b):
+    """Check a snapshot sent by chance_rules.html and turn it into a Sanity
+    document (without its _id)."""
+    columns, rows = int(b["columns"]), int(b["rows"])
+    if not (1 <= columns <= MAX_CELLS and 1 <= rows <= MAX_CELLS):
+        raise ValueError("grid size out of range")
+
+    def place(c):
+        row, col = int(c["row"]), int(c["col"])
+        if not (1 <= row <= rows and 1 <= col <= columns):
+            raise ValueError("cell outside the grid")
+        return row, col
+
+    empty = set()
+    for c in b.get("empty", []):
+        empty.add(place(c))
+    updates = []
+    for c in b.get("updates", [])[-SNAPSHOT_UPDATES:]:
+        row, col = place(c)
+        if (row, col) in empty:
+            raise ValueError("a cell can't be both changed and empty")
+        bands, turns = int(c["bands"]), int(c["turns"])
+        gold = [int(v) for v in c["gold"]]
+        if not (1 <= bands <= 6 and 0 <= turns <= 3 and len(gold) == 3 and all(0 <= v <= 255 for v in gold)):
+            raise ValueError("bands must be 1-6, turns 0-3, gold three values 0-255")
+        updates.append({"_key": uuid.uuid4().hex[:12], "_type": "update", "row": row, "col": col,
+                        "bands": bands, "turns": turns, "gold": gold, "outside": bool(c.get("outside"))})
+    if not updates:
+        raise ValueError("nothing to save: no cell has changed")
+    return {"_type": "tileSnapshot", "savedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "columns": columns, "rows": rows, "updates": updates,
+            "empty": [{"_key": f"{r}-{c}", "_type": "cell", "row": r, "col": c} for r, c in sorted(empty)]}
+
+
+def save_snapshot(b):
+    doc = clean_snapshot(b)
+    for _ in range(5):
+        sid = "".join(random.SystemRandom().choice(SNAPSHOT_ID_CHARS) for _ in range(SNAPSHOT_ID_LEN))
+        try:
+            sanity_call("mutate", {"mutations": [{"create": {**doc, "_id": sid}}]})
+            return sid
+        except SanityError as e:
+            if "409" not in str(e):           # 409: that id is taken, try another
+                raise
+    raise SanityError("No free id found for the snapshot.")
+
+
+class TftQr:
+    """Shows each save's link as a QR code on the PiTFT (pitft_qr.py), in a
+    thread of its own so the save answers at once. Saves that come faster
+    than the screen draws skip to the newest. With no screen (or no qrcode
+    module) it says so once in the log and carries on."""
+
+    def __init__(self):
+        self.cv = threading.Condition()
+        self.url = None
+        self.warned = False
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def show(self, url):
+        with self.cv:
+            self.url = url
+            self.cv.notify()
+
+    def _run(self):
+        while True:
+            with self.cv:
+                while self.url is None:
+                    self.cv.wait()
+                url, self.url = self.url, None
+            try:
+                import pitft_qr
+                pitft_qr.show(url)
+                self.warned = False
+            except (Exception, SystemExit) as e:   # find_fb exits when there's no screen
+                if not self.warned:
+                    print(f"Can't show the save's QR code on the PiTFT: {e}", file=sys.stderr, flush=True)
+                    self.warned = True
+
+
+tft_qr = None                         # made on the first save
+
+
+def show_on_tft(url):
+    global tft_qr
+    if tft_qr is None:
+        tft_qr = TftQr()
+    tft_qr.show(url)
+
+
+def snapshot_url(sid):
+    try:
+        with open(SANITY_FILE) as f:
+            base = json.load(f).get("site_url")
+    except (FileNotFoundError, ValueError):
+        base = None
+    return f"{base or SITE_URL}?{sid}"
+
+
 def make_handler(app, bus):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -994,6 +1111,14 @@ def make_handler(app, bus):
                     try:
                         gid = save_grid(b)
                         return self._json({"ok": True, "id": gid, "url": share_url(gid, self.server.server_address[1])})
+                    except SanityError as e:
+                        return self._json({"ok": False, "error": str(e)}, 502)
+                if u.path == "/api/snapshots":
+                    try:
+                        sid = save_snapshot(b)
+                        url = snapshot_url(sid)
+                        show_on_tft(url)              # the PiTFT by the tray shows the link
+                        return self._json({"ok": True, "id": sid, "url": url})
                     except SanityError as e:
                         return self._json({"ok": False, "error": str(e)}, 502)
                 if u.path == "/api/train":

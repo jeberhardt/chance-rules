@@ -32,7 +32,10 @@ canvas { display: block; touch-action: manipulation; }
 //
 // With an id in the query string (?replay=<id>, ?id=<id> or just ?<id>), it
 // loads that grid from Sanity and builds it in the order it was first
-// filled. Without one, it grows: a 1 × 1 grid (a single tile), then, 10
+// filled. A snapshot from chance_rules.html (the QR code by the dice tray,
+// http://chance-rules.eberhardt.ca/?<id>) is its last 16 changes, played in
+// order: a cell changed twice swings its first tile out for the second.
+// Cells that were empty, or that weren't among those changes, stay empty. Without one, it grows: a 1 × 1 grid (a single tile), then, 10
 // seconds after each grid has filled, a new grid with one more row, then one
 // more column, alternating, until a tile is less than 20 × 20 px. That last
 // grid stays.
@@ -99,7 +102,12 @@ let savedGrid = null;
 // Only the tiles that change are redrawn each frame; the whole grid is
 // redrawn when it's new or the window changes size.
 let fullRedraw = true;
-let drawnSettled;            // per cell: drawn in its settled state since it last changed        // the grid loaded from Sanity, while it's showing
+let drawnSettled;            // per cell: drawn in its settled state since it last changed
+// Snapshots only: per cell, whether its bands count in from the far side
+// (chance_rules.html's Reverse bands, or a thrown tile); undefined for this
+// page's own tiles. And the changes still to come, each at its time.
+let tileOutside, oldOutside;
+let pendingSwaps = [];
 
 // ---- set-up ---------------------------------------------------------------
 function setup() {
@@ -167,6 +175,8 @@ function resetGrid() {
   oldTurns = new Array(n); oldBands = new Array(n).fill(1);
   oldGolds = new Array(n); oldElapsed = new Array(n).fill(0);
   drawnSettled = new Array(n).fill(false);
+  tileOutside = new Array(n); oldOutside = new Array(n);
+  pendingSwaps = [];
 }
 
 function newGrid() {
@@ -207,7 +217,8 @@ function startGrid() {
 // ---- saved grids (Sanity) -------------------------------------------------
 async function loadGrid(id) {
   showStatus('Loading grid…', 0);
-  const query = '*[_type == "tileGrid" && _id == $id][0]{columns, rows, cells[]{row, col, bands, turns, gold}}';
+  const query = '*[_type in ["tileGrid", "tileSnapshot"] && _id == $id][0]{_type, columns, rows, ' +
+    'cells[]{row, col, bands, turns, gold}, updates[]{row, col, bands, turns, gold, outside}}';
   const url = `https://${SANITY.projectId}.apicdn.sanity.io/${SANITY.apiVersion}/data/query/` +
     `${SANITY.dataset}?query=${encodeURIComponent(query)}&%24id=${encodeURIComponent(JSON.stringify(id))}`;
   let grid;
@@ -235,10 +246,15 @@ async function loadGrid(id) {
 function checkGrid(g) {
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
   if (!g || !int(g.columns, MIN_CELLS, MAX_CELLS) || !int(g.rows, MIN_CELLS, MAX_CELLS)) return null;
+  const good = c => c && int(c.row, 1, g.rows) && int(c.col, 1, g.columns) && int(c.bands, 1, 6) &&
+    int(c.turns, 0, 3) && Array.isArray(c.gold) && c.gold.length === 3 && c.gold.every(v => int(v, 0, 255));
+  if (g._type === 'tileSnapshot') {          // repeats allowed: they're changes, in order
+    const updates = (g.updates || []).filter(good);
+    return updates.length ? { columns: g.columns, rows: g.rows, updates } : null;
+  }
   const seen = new Set();
   const cells = (g.cells || []).filter(c => {
-    const ok = c && int(c.row, 1, g.rows) && int(c.col, 1, g.columns) && int(c.bands, 1, 6) &&
-      int(c.turns, 0, 3) && Array.isArray(c.gold) && c.gold.length === 3 && c.gold.every(v => int(v, 0, 255));
+    const ok = good(c);
     const key = ok && `${c.row},${c.col}`;
     if (!ok || seen.has(key)) return false;
     seen.add(key);
@@ -253,6 +269,17 @@ function replayGrid() {
   columns = savedGrid.columns; rows = savedGrid.rows;
   resetGrid();
   tileDelays.fill(Infinity);
+  if (savedGrid.updates) {
+    // a snapshot: each change starts when the one before it has swung in
+    let t = 0;
+    pendingSwaps = savedGrid.updates.map(u => {
+      const swap = { at: t, cell: (u.row - 1) * columns + (u.col - 1), ...u, outside: !!u.outside };
+      t += D.swingDuration(u.bands);
+      return swap;
+    });
+    startGrid();
+    return;
+  }
   const order = savedGrid.cells.map(t => {
     const cell = (t.row - 1) * columns + (t.col - 1);
     tileTurns[cell] = t.turns; tileBands[cell] = t.bands; tileGolds[cell] = t.gold;
@@ -281,7 +308,8 @@ function draw() {
   if (full) { background(D.BACKGROUND_COLOUR); drawnSettled.fill(false); }
 
   const timeSinceStart = millis() - gridStartTime;
-  let allSettled = true;
+  while (pendingSwaps.length && pendingSwaps[0].at <= timeSinceStart) applySwap(pendingSwaps.shift());
+  let allSettled = !pendingSwaps.length;
 
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
@@ -307,10 +335,10 @@ function draw() {
       if (!full) { noStroke(); fill(D.BACKGROUND_COLOUR); rect(x, y, tileSize, tileSize); }
       if (hasOldTile[cell]) {
         const a = D.leavingAngles(elapsed, oldElapsed[cell], oldBands[cell]);
-        drawTileInCell(x, y, oldTurns[cell], oldBands[cell], oldGolds[cell], a);
+        drawTileInCell(x, y, oldTurns[cell], oldBands[cell], oldGolds[cell], a, oldOutside[cell]);
       }
       const a = D.arrivingAngles(elapsed, tileBands[cell]);
-      drawTileInCell(x, y, tileTurns[cell], tileBands[cell], tileGolds[cell], a);
+      drawTileInCell(x, y, tileTurns[cell], tileBands[cell], tileGolds[cell], a, tileOutside[cell]);
       drawingContext.restore();
     }
   }
@@ -320,25 +348,44 @@ function draw() {
 
 // Turn the tile about the cell's centre, then put the origin at its band
 // corner (the bottom-left before turning).
-function drawTileInCell(x, y, turns, numBands, gold, bandAngles) {
+function drawTileInCell(x, y, turns, numBands, gold, bandAngles, outside) {
   const half = tileSize / 2;
   push();
   translate(x + half, y + half);
   rotate(D.HALF_PI * turns);
   translate(-half, half);
-  drawTile(tileSize, numBands, gold, bandAngles);
+  drawTile(tileSize, numBands, gold, bandAngles, outside);
   pop();
+}
+
+// A snapshot's change: the cell's tile (if it has one) swings out as the
+// new one swings in, as when a tile is clicked.
+function applySwap(s) {
+  const cell = s.cell;
+  hasOldTile[cell] = tileDelays[cell] !== Infinity;
+  oldTurns[cell] = tileTurns[cell]; oldBands[cell] = tileBands[cell];
+  oldGolds[cell] = tileGolds[cell]; oldOutside[cell] = tileOutside[cell];
+  oldElapsed[cell] = s.at - tileDelays[cell];
+  tileTurns[cell] = s.turns; tileBands[cell] = s.bands; tileGolds[cell] = s.gold;
+  tileOutside[cell] = s.outside;
+  tileDelays[cell] = s.at;
 }
 
 // Bands fill in from the outside: 1 band is band 6 alone, 6 bands is all of
 // them. The innermost band shown moves first and band 6 last.
+// A snapshot's tile (outside true or false) is drawn as chance_rules.html
+// drew it: the k-th band moves k-th, counting in from the far side if
+// outside, else out from the corner (a 1 is then the quarter-disc).
 const bandSlot = k => D.MAX_BANDS + 1 - k;
-function drawTile(size, numBands, gold, bandAngles) {
+function drawTile(size, numBands, gold, bandAngles, outside) {
+  const snap = outside !== undefined;
+  const slot = k => snap && !outside ? k : bandSlot(k);
+  const angle = k => bandAngles[snap ? k - 1 : numBands - k];
   for (let k = 1; k <= numBands; k++) {
-    push(); rotate(bandAngles[numBands - k]); drawBand(size, bandSlot(k), D.BAND_COLOUR); pop();
+    push(); rotate(angle(k)); drawBand(size, slot(k), D.BAND_COLOUR); pop();
   }
   for (let k = 1; k <= numBands; k++) {
-    push(); rotate(bandAngles[numBands - k]); drawGoldCircles(size, bandSlot(k), gold); pop();
+    push(); rotate(angle(k)); drawGoldCircles(size, slot(k), gold); pop();
   }
 }
 

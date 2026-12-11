@@ -371,6 +371,73 @@ class TestSanityGrid:
 
 
 @pytest.mark.dicecam
+class TestSanitySnapshot:
+    UPDATE = {"row": 1, "col": 1, "bands": 3, "turns": 2, "gold": [200, 160, 40], "outside": True}
+
+    def test_repeats_kept_in_order_and_empty_cells_noted(self):
+        updates = [self.UPDATE, {**self.UPDATE, "col": 2}, {**self.UPDATE, "bands": 5}]
+        doc = server.clean_snapshot({"columns": 4, "rows": 4, "updates": updates,
+                                     "empty": [{"row": 4, "col": 4}]})
+        assert doc["_type"] == "tileSnapshot"
+        assert [(u["col"], u["bands"]) for u in doc["updates"]] == [(1, 3), (2, 3), (1, 5)]
+        assert [(c["row"], c["col"]) for c in doc["empty"]] == [(4, 4)]
+        assert len({u["_key"] for u in doc["updates"]}) == 3
+
+    def test_only_the_last_16_updates_are_kept(self):
+        updates = [{**self.UPDATE, "bands": 1 + i % 6} for i in range(20)]
+        doc = server.clean_snapshot({"columns": 4, "rows": 4, "updates": updates})
+        assert len(doc["updates"]) == server.SNAPSHOT_UPDATES
+        assert doc["updates"][0]["bands"] == 1 + 4 % 6
+
+    def test_short_id_and_site_url(self, monkeypatch):
+        calls = []
+        def fake_call(path, body=None, params=None):
+            calls.append(body)
+            if len(calls) == 1:
+                raise server.SanityError("Sanity said 409: Document already exists")
+            return {}
+        monkeypatch.setattr(server, "sanity_call", fake_call)
+        sid = server.save_snapshot({"columns": 2, "rows": 2, "updates": [self.UPDATE]})
+        assert len(calls) == 2 and len(sid) == server.SNAPSHOT_ID_LEN and sid.isalnum()
+        assert calls[1]["mutations"][0]["create"]["_id"] == sid
+
+    def test_tft_shows_the_newest_link(self, monkeypatch):
+        drawn = []
+        def slow_show(url):
+            time.sleep(0.2)
+            drawn.append(url)
+        monkeypatch.setattr(pitft_qr, "show", slow_show)
+        tft = server.TftQr()
+        for i in range(4):                 # faster than the screen draws
+            tft.show(f"http://x/?{i}")
+        deadline = time.time() + 3
+        while (not drawn or drawn[-1] != "http://x/?3") and time.time() < deadline:
+            time.sleep(0.05)
+        assert drawn[-1] == "http://x/?3" and len(drawn) <= 2
+
+    def test_tft_without_a_screen_carries_on(self, monkeypatch, capsys):
+        def no_screen(url):
+            raise SystemExit("No framebuffer matching 'hx8357'")
+        monkeypatch.setattr(pitft_qr, "show", no_screen)
+        tft = server.TftQr()
+        tft.show("http://x/?a")
+        tft.show("http://x/?b")
+        time.sleep(0.3)
+        assert capsys.readouterr().err.count("Can't show") == 1
+
+    @pytest.mark.parametrize("bad", [
+        {"columns": 4, "rows": 4, "updates": []},
+        {"columns": 4, "rows": 4, "updates": [{**UPDATE, "row": 5}]},
+        {"columns": 4, "rows": 4, "updates": [{**UPDATE, "bands": 0}]},
+        {"columns": 4, "rows": 4, "updates": [UPDATE], "empty": [{"row": 1, "col": 1}]},
+        {"columns": 4, "rows": 4, "updates": [UPDATE], "empty": [{"row": 0, "col": 1}]},
+    ])
+    def test_bad_snapshots_refused(self, bad):
+        with pytest.raises((ValueError, KeyError)):
+            server.clean_snapshot(bad)
+
+
+@pytest.mark.dicecam
 def test_button_press_sends_clear_to_the_pages():
     gpiozero = pytest.importorskip("gpiozero")
     from gpiozero.pins.mock import MockFactory
