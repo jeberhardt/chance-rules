@@ -304,6 +304,8 @@ class Tracker:
 # ---- the vision loop -----------------------------------------------------------
 ALIGN_EVERY_S = 2.0         # how often to check whether the camera has moved
 ALIGN_MIN_SCORE = 0.93      # a weaker match than this: the tray isn't in view (real frames: ~0.98)
+ALIGN_CLEAR_SCORE = 0.975   # a match this good moves the corners when seen twice (real frames: ~0.99)
+ALIGN_WEAK_SEEN = 10        # a weaker one only when seen this many checks in a row (20 s)
 ALIGN_LOST_AFTER = 3        # checks in a row with no match before reading stops
 ALIGN_MIN_SHIFT_PX = 1.5    # smaller moves of the corners are ignored
 ALIGN_AGREE_PX = 2.0        # two checks agree on a move if their corners are this close
@@ -334,7 +336,8 @@ class DiceCam:
         self.pending = {}         # captured crops waiting for a label
         self.reference = cv2.imread(REFERENCE) if os.path.exists(REFERENCE) else None
         self.move = None          # last camera move found: reference -> now
-        self.candidate = None     # corners from a move seen once, applied when seen again
+        self.candidate = None     # corners from a move not yet seen often enough to apply
+        self.seen = 0             # checks in a row that agreed on the candidate
         self.lost = 0             # alignment checks in a row that couldn't find the tray
         self.focused_at = cfg.get("corners")   # where the lens last focused (PiCamera does at start)
         bg = os.path.join(DATA, "background.png")
@@ -397,8 +400,9 @@ class DiceCam:
         cv2.imwrite(REFERENCE, self.reference)
 
     def check_alignment(self, frame):
-        """One check. Moves the corners when the same move is seen twice in a
-        row (a hand over the tray can fool one check). Returns what it did:
+        """One check. Moves the corners when the same move is seen in a row:
+        twice for a clear match, ALIGN_WEAK_SEEN times for a weak one (a hand
+        over the tray matches weakly, but doesn't stay put). Returns what it did:
         "still", "moved", "unsure" or "lost"."""
         ref_c = self.cfg.get("ref_corners")
         if self.reference is None or not ref_c or self.reference.shape != frame.shape:
@@ -421,7 +425,9 @@ class DiceCam:
             self.candidate = None
             return "still"
         if self.candidate is None or _shift(new, self.candidate) > ALIGN_AGREE_PX:
-            self.candidate = new
+            self.candidate, self.seen = new, 0
+        self.seen += 1
+        if self.seen < (2 if score >= ALIGN_CLEAR_SCORE else ALIGN_WEAK_SEEN):
             return "unsure"
         moved = _shift(new, self.cfg["corners"])
         self.candidate = None
@@ -496,7 +502,7 @@ class DiceCam:
                 self._status("calibrate", "Open /setup and tap the tray's four corners.")
             elif self.lost >= ALIGN_LOST_AFTER:
                 self.tracker = Tracker()
-                self._status("lost", "Can't find the tray: is the lid shut or the lens covered? "
+                self._status("lost", "Can't see the tray: is something over it, the lid shut or the lens covered? "
                                      "If the camera was moved a lot, tap the corners again in /setup.")
             elif background is None:
                 with self.lock:

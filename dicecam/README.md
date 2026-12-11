@@ -200,12 +200,14 @@ the trained model in `data/model.pkl`, and the picture the corners were tapped o
 Every 2 seconds the server compares the camera's picture with the one taken
 when the corners were tapped (`data/reference.png`), looking at the tray and
 the case around it. If the picture has shifted or turned, it moves the corners
-to match, once two checks in a row agree, so a hand passing over the tray
-can't move them. After a move of more than 10 px it also refocuses. The server log
+to match once two checks in a row agree. It compares the walls, rim and case,
+not the middle of the floor where hands and dice go. A weaker match, like one
+with a hand resting over the rim, must hold for 20 seconds before the corners
+move. After a move of more than 10 px it also refocuses. The server log
 says `camera moved … px: tray corners followed it`.
 
-While the lid is shut or the lens is covered it stops reading throws and says
-*Can't find the tray*. It carries on when the tray is back in view.
+While the lid is shut, the lens is covered or something is over the tray, it stops reading throws and says
+*Can't see the tray*. It carries on when the tray is back in view.
 
 It copes with nudges and with the lid closing and opening, up to a few
 centimetres of shift and a few degrees of turn. If the camera ends up somewhere
@@ -218,5 +220,5 @@ move, photograph the empty tray again too.
 - **"Not sure about white-3 (45%)".** Add more photos of that face and train again.
 - **"Can't tell which corner…".** Glare on the sticker. Soften or move the light, or use matte sticker paper.
 - **Picture looks soft.** The camera focuses on the tray when it starts and each time you tap the corners, then holds that focus. Tap the corners again to refocus, or set `"lens_position"` in `data/config.json` to fix the focus by hand (dioptres: 100 ÷ distance in cm, e.g. 3.5 for 29 cm) and restart. The server log says where it focused.
-- **"Can't find the tray".** The picture no longer matches the one the corners were tapped on: the lid is shut, the lens is covered, or the camera has moved too far. Open the lid or clear the lens. If the camera has really moved, tap the corners again.
+- **"Can't see the tray".** The picture no longer matches the one the corners were tapped on: something is over the tray, the lid is shut, the lens is covered, or the camera has moved too far. Clear the view. If the camera has really moved, tap the corners again.
 - **Wrong cell.** Redo the corners. Make sure the corner you tap first is the one that matches row 1, column 1.

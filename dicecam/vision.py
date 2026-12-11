@@ -380,14 +380,16 @@ def _grey(frame, scale):
     return cv2.GaussianBlur(g, (5, 5), 0).astype(np.float32)
 
 
-def align_mask(corners, shape, scale, grow=0.35):
-    """The tray and the case around it: what the alignment compares. The far
-    background (the room, people beside the table) is left out."""
+def align_mask(corners, shape, scale, grow=0.35, floor=0.75):
+    """What the alignment compares: a ring of the tray's walls, rim and the case
+    around them. The far background (the room, people beside the table) is
+    left out, and so is the middle of the floor, where hands and dice go and
+    which, being plain, says little about where the camera is."""
     c = np.float32(corners) * scale
     mid = c.mean(axis=0)
-    out = (c - mid) * (1 + grow) + mid
     m = np.zeros(shape[:2], np.uint8)
-    cv2.fillConvexPoly(m, np.int32(np.round(out)), 255)
+    cv2.fillConvexPoly(m, np.int32(np.round((c - mid) * (1 + grow) + mid)), 255)
+    cv2.fillConvexPoly(m, np.int32(np.round((c - mid) * floor + mid)), 0)
     return m
 
 

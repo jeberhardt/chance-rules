@@ -407,6 +407,7 @@ def follower(sim_scene, tmp_path, monkeypatch):
     app.cfg = dict(server.DEFAULTS, camera_size=[1280, 960], corners=[list(p) for p in corners])
     app.src, app.lock, app.background = None, threading.Lock(), None
     app.raw, app.reference, app.move, app.candidate, app.lost = ref, None, None, None, 0
+    app.seen = 0
     app.focused_at = app.cfg["corners"]
     app.refocused = 0
     app.refocus = lambda: setattr(app, "refocused", app.refocused + 1)
@@ -417,8 +418,10 @@ def follower(sim_scene, tmp_path, monkeypatch):
 
 @pytest.mark.dicecam
 class TestFollowCamera:
-    @pytest.mark.parametrize("dx,dy,deg", [(0, 0, 0), (9, -6, 0.7), (60, 35, 3), (-150, 80, -5)])
+    @pytest.mark.parametrize("dx,dy,deg", [(0, 0, 0), (9, -6, 0.7), (60, 35, 3), (-100, 60, -4)])
     def test_finds_how_the_camera_moved(self, sim_scene, dx, dy, deg):
+        """Up to moves that keep the whole tray rim in the picture (the sim's tray
+        nearly fills it, so a bigger move pushes the rim off the edge)."""
         ref, later, corners = sim_scene
         cur, T = nudged(later, dx, dy, deg)
         H, score = vision.find_move(ref, cur, corners)
@@ -447,6 +450,18 @@ class TestFollowCamera:
         assert follower.refocused == 1                               # 25 px is worth refocusing for
         assert json.load(open(server.CONFIG))["corners"] == follower.cfg["corners"]
         assert follower.check_alignment(cur) == "still"
+
+    def test_a_hand_over_the_tray_does_not_move_the_corners(self, follower, sim_scene):
+        ref, later, corners = sim_scene
+        follower.check_alignment(ref)
+        h, w = later.shape[:2]
+        hand = later.copy()
+        cv2.ellipse(hand, (w // 2 + 80, h // 2 - 60), (130, 95), 0, 0, 360, (120, 150, 200), -1)
+        cv2.line(hand, (w // 2 + 80, h // 2 - 60), (w // 2 + 300, h), (110, 140, 190), 170)
+        hand = cv2.GaussianBlur(hand, (31, 31), 0)
+        for _ in range(4):                          # held still over the tray for 8 s
+            follower.check_alignment(hand)          # may say "lost": reading pauses, which is fine
+        assert follower.cfg["corners"] == [list(p) for p in corners]
 
     def test_lid_shut_stops_reading_and_keeps_the_corners(self, follower, sim_scene):
         ref, later, corners = sim_scene
