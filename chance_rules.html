@@ -89,7 +89,7 @@ body.throws-open { padding-left: var(--panel-w); }
 <div class="wrap">
   <header>
     <h1>Chance Rules · dice tiles</h1>
-    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them: six in the outermost gap, down to one next to the corner. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with its six small gold circles, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with a single gold circle beside it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away). The button by the tray empties the grid; each throw then fills in the tile it lands on, and <b>New grid</b> or <b>R</b> fills it with random tiles again. If a minute passes with no throw, a random cell (an empty one first, if any) gets a new random tile every 5 to 10 seconds, until the next throw. Opened from the dice camera, every change is saved to Sanity: the last 16 tiles that changed, in order (a cell changed twice is in it twice), and which cells were empty. The PiTFT screen by the tray shows a QR code linking to the latest save on the site; the same code shows beside the grid for checking, but not in full screen.</p>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them: six in the outermost gap, down to one next to the corner. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with its six small gold circles, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with a single gold circle beside it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away). The button by the tray empties the grid; each throw then fills in the tile it lands on, and <b>New grid</b> or <b>R</b> fills it with random tiles again. If a minute passes with no throw, a random cell (an empty one first, if any) gets a new random tile every 5 to 10 seconds, until the next throw; once three quarters of the cells or more have tiles, 10 more go in and then the grid empties, to fill up again. Opened from the dice camera, every change is saved to Sanity: the last 16 tiles that changed, in order (a cell changed twice is in it twice), and which cells were empty. The PiTFT screen by the tray shows a QR code linking to the latest save on the site; the same code shows beside the grid for checking, but not in full screen.</p>
   </header>
 
   <figure>
@@ -400,6 +400,7 @@ function cellPressed() {
   const column = Math.floor((mouseX - offsetX) / tileWidth);
   const row = Math.floor((mouseY - offsetY) / tileSize);
   if (column < 0 || column >= columns || row < 0 || row >= rows) return;
+  autoTurnsFull = 0;           // someone is here: put off emptying the grid
   swapTile(row * columns + column, millis() - gridStartTime);
   loop();
 }
@@ -635,10 +636,18 @@ function qrSpace() {
 // countdown starts again.
 const IDLE_MS = 60 * 1000;
 const AUTO_MIN_MS = 5 * 1000, AUTO_MAX_MS = 10 * 1000;
+// So the grid isn't full all the time when nobody throws: once at least
+// AUTO_FULL_FRACTION of the cells have tiles, AUTO_TURNS_BEFORE_CLEAR more auto
+// tiles go in, and the turn after that empties the grid, which the auto tiles
+// then fill again. A throw, a click on a tile or the button starts the count again.
+const AUTO_FULL_FRACTION = 0.75;
+const AUTO_TURNS_BEFORE_CLEAR = 10;
 let idleTimer = null;
+let autoTurnsFull = 0;       // auto tiles placed since the grid reached AUTO_FULL_FRACTION
 
 function restartIdleTimer() {
   clearTimeout(idleTimer);
+  autoTurnsFull = 0;
   idleTimer = setTimeout(autoTile, IDLE_MS);
 }
 
@@ -646,10 +655,19 @@ function autoTile() {
   if (tileBands) {
     const empty = [];
     for (let cell = 0; cell < tileEmpty.length; cell++) if (tileEmpty[cell]) empty.push(cell);
-    const cell = empty.length ? empty[Math.floor(Math.random() * empty.length)]
-                              : Math.floor(Math.random() * tileBands.length);
-    swapTile(cell, millis() - gridStartTime);
-    loop();
+    const filled = 1 - empty.length / tileEmpty.length;
+    if (filled < AUTO_FULL_FRACTION) autoTurnsFull = 0;
+    if (filled >= AUTO_FULL_FRACTION && autoTurnsFull >= AUTO_TURNS_BEFORE_CLEAR) {
+      autoTurnsFull = 0;
+      clearGrid();
+      lastCameraThrow = '';
+    } else {
+      if (filled >= AUTO_FULL_FRACTION) autoTurnsFull++;
+      const cell = empty.length ? empty[Math.floor(Math.random() * empty.length)]
+                                : Math.floor(Math.random() * tileBands.length);
+      swapTile(cell, millis() - gridStartTime);
+      loop();
+    }
   }
   idleTimer = setTimeout(autoTile, AUTO_MIN_MS + Math.random() * (AUTO_MAX_MS - AUTO_MIN_MS));
 }
