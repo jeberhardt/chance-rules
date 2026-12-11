@@ -507,6 +507,7 @@ document.getElementById('reverse').addEventListener('change', e => { reverseBand
 // from the camera's own grid setting. Served anywhere else, /events isn't
 // there: the stream fails once and the page carries on without the camera.
 let lastCameraThrow = '';
+let lastThrowKey = '';         // cell, face and corner of the last throw applied
 
 // The screen hangs right above the tray, mirrored: the tray's left is the
 // screen's right and the tray's top is the screen's bottom. So the camera's
@@ -538,7 +539,14 @@ function cameraThrow(t) {
   // then flipped like the position
   const turns = flipTurns(((w.turn - 1) % 4 + 4) % 4);
   const corner = CORNERS[turns];
-  swapTile(row * columns + column, millis() - gridStartTime, { bands, turns });
+  const cell = row * columns + column;
+  // The same face, corner and cell as the last throw, with that tile still
+  // showing there: the camera saw the same throw twice, so leave it be.
+  const key = `${cell}:${face}:${turns}`;
+  if (key === lastThrowKey && !tileEmpty[cell] && tileOutside[cell] &&
+      tileBands[cell] === bands && tileTurns[cell] === turns) return;
+  lastThrowKey = key;
+  swapTile(cell, millis() - gridStartTime, { bands, turns });
   loop();
   lastCameraThrow = `Dice camera: throw ${t.n} → row ${row + 1}, col ${column + 1}, face ${face} → ${bands} band${bands === 1 ? '' : 's'} from ${corner}`;
   showCameraLine(lastCameraThrow);
