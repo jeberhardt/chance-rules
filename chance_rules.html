@@ -81,7 +81,7 @@ body.throws-open { padding-left: var(--panel-w); }
 <div class="wrap">
   <header>
     <h1>Chance Rules · dice tiles</h1>
-    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them: six in the outermost gap, down to one next to the corner. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with its six small gold circles, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with a single gold circle beside it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away). The button by the tray empties the grid; each throw then fills in the tile it lands on, and <b>New grid</b> or <b>R</b> fills it with random tiles again.</p>
+    <p class="lede">A grid of square tiles. Each one has one to six white bands curving out from a corner, with gold circles in the gaps between them: six in the outermost gap, down to one next to the corner. Every tile gets a random corner and a random number of bands, and each new grid swings into place tile by tile. <b>Click a tile</b> to give just that cell new random values. Tick <b>Reverse bands</b> to count bands in from the far side: a 1 is then the outermost, thinnest band with its six small gold circles, and a 6 fills in down to the quarter-disc in the corner. Unticked, a 1 is the quarter-disc in the corner with a single gold circle beside it. Press <b>R</b> for a new grid, <b>← / →</b> for one fewer or one more column, <b>↑ / ↓</b> for one fewer or one more row, <b>S</b> to save a PNG, and <b>F</b> to show the grid full screen (<b>F</b> or Esc again to leave). Opened from the dice camera (<code>http://localhost:8181/chance_rules.html</code>), each throw of the real die changes the tile it lands on to the die's band corner and a band count that counts down from its face (a 6 is one band, the outermost; a 1 is all six, whether or not Reverse bands is ticked), and the panel on the left lists the throws (<b>T</b> or <b>Hide</b> to fold it away). The button by the tray empties the grid; each throw then fills in the tile it lands on, and <b>New grid</b> or <b>R</b> fills it with random tiles again. If a minute passes with no throw, a random cell (an empty one first, if any) gets a new random tile every 5 to 10 seconds, until the next throw.</p>
   </header>
 
   <figure>
@@ -508,6 +508,7 @@ function flipTurns(turns) {
 function cameraThrow(t) {
   const w = t.white;
   if (!tileBands || !w) return;
+  restartIdleTimer();          // a throw stops the auto tiles until it goes quiet again
   const x = CAMERA_FLIP_X ? 1 - w.x : w.x;
   const y = CAMERA_FLIP_Y ? 1 - w.y : w.y;
   const column = Math.min(columns - 1, Math.max(0, Math.floor(x * columns)));
@@ -525,6 +526,33 @@ function cameraThrow(t) {
   showCameraLine(lastCameraThrow);
   addThrowToPanel({ n: t.n, time: t.time, row: row + 1, column: column + 1, face, bands, corner });
 }
+
+// ---- auto tiles when nobody throws ----------------------------------------
+// With no throw for IDLE_MS (from page load, or since the last throw or button
+// press), a random cell gets a new random tile every AUTO_MIN_MS–AUTO_MAX_MS,
+// an empty cell first if there is one. The next throw stops this and the
+// countdown starts again.
+const IDLE_MS = 60 * 1000;
+const AUTO_MIN_MS = 5 * 1000, AUTO_MAX_MS = 10 * 1000;
+let idleTimer = null;
+
+function restartIdleTimer() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(autoTile, IDLE_MS);
+}
+
+function autoTile() {
+  if (tileBands) {
+    const empty = [];
+    for (let cell = 0; cell < tileEmpty.length; cell++) if (tileEmpty[cell]) empty.push(cell);
+    const cell = empty.length ? empty[Math.floor(Math.random() * empty.length)]
+                              : Math.floor(Math.random() * tileBands.length);
+    swapTile(cell, millis() - gridStartTime);
+    loop();
+  }
+  idleTimer = setTimeout(autoTile, AUTO_MIN_MS + Math.random() * (AUTO_MAX_MS - AUTO_MIN_MS));
+}
+restartIdleTimer();
 
 // ---- throws panel ---------------------------------------------------------
 // The throws this page applied, newest first; only the last few are kept.
@@ -603,6 +631,7 @@ function connectCamera() {
   es.addEventListener('button', e => {
     if (JSON.parse(e.data).action !== 'clear') return;
     clearGrid();
+    restartIdleTimer();        // someone is at the tray: give them a minute to throw
     lastCameraThrow = '';
     showCameraLine('Button: grid cleared. Throw the die.');
   });
