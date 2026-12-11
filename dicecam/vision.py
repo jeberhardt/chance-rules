@@ -368,3 +368,104 @@ def band_corner(crop, sizes=(0.80, 0.86, 0.92)):
                 best[k] = max(best[k], float(cv2.matchTemplate(g, tpl, cv2.TM_CCOEFF_NORMED).max()))
     k = int(np.argmax(best))
     return k, float(best[k]), float(best[k] - np.sort(best)[-2])
+
+
+# ---- keeping the tapped corners on the tray when the camera moves -----------------
+ALIGN_SCALE = 0.25      # the alignment works on a quarter-size grey picture
+
+
+def _grey(frame, scale):
+    g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+    g = cv2.resize(g, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    return cv2.GaussianBlur(g, (5, 5), 0).astype(np.float32)
+
+
+def align_mask(corners, shape, scale, grow=0.35):
+    """The tray and the case around it: what the alignment compares. The far
+    background (the room, people beside the table) is left out."""
+    c = np.float32(corners) * scale
+    mid = c.mean(axis=0)
+    out = (c - mid) * (1 + grow) + mid
+    m = np.zeros(shape[:2], np.uint8)
+    cv2.fillConvexPoly(m, np.int32(np.round(out)), 255)
+    return m
+
+
+def _scaled(M, scale):
+    """A homography between small pictures, as one between full-size pictures."""
+    D = np.diag([scale, scale, 1.0])
+    return np.linalg.inv(D) @ M @ D
+
+
+def _features_guess(r, c, mask):
+    """Rough homography ref -> cur from matched ORB features, for a big move
+    (the lid shut and opened again). None when there's too little to match."""
+    orb = cv2.ORB_create(1500)
+    k1, d1 = orb.detectAndCompute(r.astype(np.uint8), mask)
+    k2, d2 = orb.detectAndCompute(c.astype(np.uint8), None)
+    if d1 is None or d2 is None or len(k1) < 12 or len(k2) < 12:
+        return None
+    m = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(d1, d2)
+    if len(m) < 12:
+        return None
+    a = np.float32([k1[x.queryIdx].pt for x in m])
+    b = np.float32([k2[x.trainIdx].pt for x in m])
+    M, inl = cv2.findHomography(a, b, cv2.RANSAC, 3.0)
+    if M is None or inl.sum() < 12:
+        return None
+    return M
+
+
+def _ecc(r, c, mask, M):
+    """Refine M by matching brightness patterns (ECC). Affine, not a full
+    perspective fit: on a mostly plain tray the extra freedom drifts."""
+    crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 200, 1e-6)
+    try:
+        cc, A = cv2.findTransformECC(r, c, np.float32(M[:2] / M[2, 2]), cv2.MOTION_AFFINE, crit, mask, 5)
+    except cv2.error:            # didn't converge
+        return 0.0, None
+    return float(cc), np.vstack([A, [0, 0, 1]]).astype(np.float64)
+
+
+MIN_CONTRAST = 0.4      # the picture must keep this share of the reference's contrast
+
+
+def find_move(ref, cur, corners, guess=None, scale=ALIGN_SCALE):
+    """How the camera picture moved since ref: (H, score), with H mapping a point
+    in ref to the same spot in cur (full-size pixels) and score how well they
+    match, 1.0 perfect. Copes with a change of light; a dark or covered
+    picture (lid shut, hand over the lens) gives (None, 0.0).
+    guess: the last H found, tried first."""
+    r, c = _grey(ref, scale), _grey(cur, scale)
+    mask = align_mask(corners, r.shape, scale)
+    if c.std() < MIN_CONTRAST * r[mask > 0].std():
+        return None, 0.0
+    best = (0.0, None)
+    starts = [np.eye(3)] if guess is None else [_scaled(guess, 1 / scale), np.eye(3)]
+    for M in starts + ["features"]:
+        if isinstance(M, str):               # a big move: start from matched features
+            M = _features_guess(r, c, mask)
+            if M is None:
+                break
+        score, M = _ecc(r, c, mask, M)
+        if M is not None and score > best[0]:
+            best = (score, M)
+        if best[0] > 0.98:                   # an ECC false fit scores lower than this
+            break
+    score, M = best
+    if M is None:
+        return None, 0.0
+    last = np.eye(3) if guess is None else guess
+    if max(map(math.dist, move_corners(corners, _scaled(M, scale)), move_corners(corners, last))) < 1.0:
+        return last, score                    # no change since the last check: skip the fine pass
+    # finish on a picture twice as big, for the last pixel or two
+    fine = scale * 2
+    r2, c2 = _grey(ref, fine), _grey(cur, fine)
+    s2, M2 = _ecc(r2, c2, align_mask(corners, r2.shape, fine), _scaled(_scaled(M, scale), 1 / fine))
+    if M2 is not None and s2 >= score - 0.01:
+        return _scaled(M2, fine), s2
+    return _scaled(M, scale), score
+
+
+def move_corners(corners, H):
+    return cv2.perspectiveTransform(np.float32(corners)[None], H)[0].tolist()

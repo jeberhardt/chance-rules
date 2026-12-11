@@ -119,6 +119,14 @@ class TestGeometry:
         out = cv2.perspectiveTransform(np.float32(corners)[None], H)[0]
         assert np.allclose(out, [[0, 0], [600, 0], [600, 600], [0, 600]], atol=1e-3)
 
+    def test_focus_window_covers_tray_and_rim_in_sensor_pixels(self):
+        """2304x1296 is the whole 4608x2592 sensor binned 2x2: the window doubles,
+        grows 10% each side for the rim, and stays inside the sensor."""
+        corners = [[700, 200], [1500, 200], [1500, 1000], [700, 1000]]
+        assert server.af_window(corners, (2304, 1296), (0, 0, 4608, 2592)) == (1240, 240, 1920, 1920)
+        x, y, w, h = server.af_window([[0, 0], [2304, 0], [2304, 1296], [0, 1296]], (2304, 1296), (16, 8, 4576, 2576))
+        assert (x, y, x + w, y + h) == (16, 8, 16 + 4576, 8 + 2576)
+
     @pytest.mark.parametrize("deg,expect", [(0, 0), (10, 10), (44, 44), (46, -44), (90, 0), (-30, -30), (135, -45)])
     def test_lean_angle_folds_into_plus_minus_45(self, deg, expect):
         box = cv2.boxPoints(((50, 50), (20, 20), deg))
@@ -367,6 +375,90 @@ def test_sticker_sheet_is_valid_svg():
     import xml.etree.ElementTree as ET
     root = ET.fromstring(server.stickers_svg(dict(server.DEFAULTS)))
     assert root.tag.endswith("svg") and root.get("width").endswith("mm")
+
+
+# ---- following the tray when the camera is nudged or the lid shut and opened -------
+def nudged(frame, dx, dy, deg):
+    """The picture as a camera moved by (dx, dy) px and turned deg would see it,
+    and the move as a homography."""
+    h, w = frame.shape[:2]
+    T = np.vstack([cv2.getRotationMatrix2D((w / 2, h / 2), deg, 1.0), [0, 0, 1]])
+    T[0, 2] += dx
+    T[1, 2] += dy
+    return cv2.warpPerspective(frame, T, (w, h), borderMode=cv2.BORDER_REPLICATE), T
+
+
+@pytest.fixture
+def sim_scene():
+    random.seed(1)
+    np.random.seed(1)
+    cam = SimCamera(size=(1280, 960))
+    return cam.frame(False), cam.frame(False), cam.corners     # reference, a later frame, corners
+
+
+@pytest.fixture
+def follower(sim_scene, tmp_path, monkeypatch):
+    """A DiceCam with only what check_alignment needs, writing to tmp_path, not data/."""
+    monkeypatch.setattr(server, "DATA", str(tmp_path))
+    monkeypatch.setattr(server, "CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setattr(server, "REFERENCE", str(tmp_path / "reference.png"))
+    ref, _, corners = sim_scene
+    app = server.DiceCam.__new__(server.DiceCam)
+    app.cfg = dict(server.DEFAULTS, camera_size=[1280, 960], corners=[list(p) for p in corners])
+    app.src, app.lock, app.background = None, threading.Lock(), None
+    app.raw, app.reference, app.move, app.candidate, app.lost = ref, None, None, None, 0
+    app.focused_at = app.cfg["corners"]
+    app.refocused = 0
+    app.refocus = lambda: setattr(app, "refocused", app.refocused + 1)
+    app.tracker = server.Tracker()
+    app._set_homography()
+    return app
+
+
+@pytest.mark.dicecam
+class TestFollowCamera:
+    @pytest.mark.parametrize("dx,dy,deg", [(0, 0, 0), (9, -6, 0.7), (60, 35, 3), (-150, 80, -5)])
+    def test_finds_how_the_camera_moved(self, sim_scene, dx, dy, deg):
+        ref, later, corners = sim_scene
+        cur, T = nudged(later, dx, dy, deg)
+        H, score = vision.find_move(ref, cur, corners)
+        assert score > server.ALIGN_MIN_SCORE
+        err = max(math.dist(a, b) for a, b in zip(vision.move_corners(corners, H), vision.move_corners(corners, T)))
+        assert err < 1.5, f"corners off by {err:.1f} px"
+
+    def test_lid_shut_or_lens_covered_is_not_a_match(self, sim_scene):
+        ref, later, corners = sim_scene
+        dark = cv2.add((later * 0.03).astype(np.uint8), np.random.randint(0, 4, later.shape, np.uint8))
+        assert vision.find_move(ref, dark, corners) == (None, 0.0)
+
+    def test_first_check_takes_the_reference_picture(self, follower, sim_scene):
+        assert follower.check_alignment(sim_scene[0]) == "still"
+        assert follower.reference is not None and follower.cfg["ref_corners"] == follower.cfg["corners"]
+        assert os.path.exists(server.REFERENCE)
+
+    def test_moved_camera_moves_the_corners_once_seen_twice(self, follower, sim_scene):
+        ref, later, corners = sim_scene
+        follower.check_alignment(ref)
+        cur, T = nudged(later, 25, -15, 1.5)
+        assert follower.check_alignment(cur) == "unsure"          # one sighting could be a hand
+        assert follower.cfg["corners"] == [list(p) for p in corners]
+        assert follower.check_alignment(cur) == "moved"
+        assert server._shift(follower.cfg["corners"], vision.move_corners(corners, T)) < 1.5
+        assert follower.refocused == 1                               # 25 px is worth refocusing for
+        assert json.load(open(server.CONFIG))["corners"] == follower.cfg["corners"]
+        assert follower.check_alignment(cur) == "still"
+
+    def test_lid_shut_stops_reading_and_keeps_the_corners(self, follower, sim_scene):
+        ref, later, corners = sim_scene
+        follower.check_alignment(ref)
+        dark = (later * 0.02).astype(np.uint8)
+        results = [follower.check_alignment(dark) for _ in range(server.ALIGN_LOST_AFTER)]
+        assert results[-1] == "lost" and set(results[:-1]) <= {"unsure"}
+        assert follower.cfg["corners"] == [list(p) for p in corners]
+        cur, _ = nudged(later, -12, 8, -0.5)                       # lid opened, a little off
+        follower.check_alignment(cur)
+        assert follower.lost == 0
+        assert follower.check_alignment(cur) == "moved"
 
 
 # ---- the web server, in-process on a spare port, with fake photos ---------------------

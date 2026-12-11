@@ -150,7 +150,7 @@ it off: `systemctl --user disable pitft-qr`, then `python3 pitft_qr.py --clear`.
 Open **http://localhost:8181/setup** on the Pi. A phone or laptop on the same
 Wi-Fi works too, at `http://<pi-name>.local:8181/setup`.
 
-1. **Tap the corners.** Tap the tray's four inner corners in order: top-left, top-right, bottom-right, bottom-left. Top-left becomes row 1, column 1.
+1. **Tap the corners.** Tap the tray's four inner corners in order: top-left, top-right, bottom-right, bottom-left. Top-left becomes row 1, column 1. You only need to do this once: if the camera is nudged or the lid is shut and opened again, the server finds how far the picture moved and moves the corners with it (see below).
 2. **Photograph the empty tray.** Take the die out first. Redo this if the light or the camera moves.
 3. **Check "What counts as the die".** The die should show as a solid white square and nothing else. If shadows or felt show up, raise *Colour change* and *Brightening* in Settings. If parts of the die are missing, lower them. Set *Die side, mm* to your die.
 4. **Stickers.** Open the sticker sheet from setup step 5, print it at 100% on sticker paper, and put one on each face of the die, any way round. Do this before taking training photos.
@@ -193,11 +193,30 @@ Saving needs the Pi to be online.
 | Die corner | read from band sticker | Set to *random* to use a plain pip die |
 
 Settings are saved in `data/config.json`, labelled photos in `data/samples/`,
-and the trained model in `data/model.pkl`. Back up `data/` and you keep everything.
+the trained model in `data/model.pkl`, and the picture the corners were tapped on in `data/reference.png`. Back up `data/` and you keep everything.
+
+## If the camera moves
+
+Every 2 seconds the server compares the camera's picture with the one taken
+when the corners were tapped (`data/reference.png`), looking at the tray and
+the case around it. If the picture has shifted or turned, it moves the corners
+to match, once two checks in a row agree, so a hand passing over the tray
+can't move them. After a move of more than 10 px it also refocuses. The server log
+says `camera moved … px: tray corners followed it`.
+
+While the lid is shut or the lens is covered it stops reading throws and says
+*Can't find the tray*. It carries on when the tray is back in view.
+
+It copes with nudges and with the lid closing and opening, up to a few
+centimetres of shift and a few degrees of turn. If the camera ends up somewhere
+else entirely, tap the corners again. If the light looks different after a
+move, photograph the empty tray again too.
 
 ## When something's off
 
 - **"Something is moving in the tray…" won't go away.** Something that isn't die-shaped differs from the empty-tray photo: a hand, something else in the tray, or the light has changed. Photograph the empty tray again, or press *Re-measure exposure* first.
 - **"Not sure about white-3 (45%)".** Add more photos of that face and train again.
 - **"Can't tell which corner…".** Glare on the sticker. Soften or move the light, or use matte sticker paper.
+- **Picture looks soft.** The camera focuses on the tray when it starts and each time you tap the corners, then holds that focus. Tap the corners again to refocus, or set `"lens_position"` in `data/config.json` to fix the focus by hand (dioptres: 100 ÷ distance in cm, e.g. 3.5 for 29 cm) and restart. The server log says where it focused.
+- **"Can't find the tray".** The picture no longer matches the one the corners were tapped on: the lid is shut, the lens is covered, or the camera has moved too far. Open the lid or clear the lens. If the camera has really moved, tap the corners again.
 - **Wrong cell.** Redo the corners. Make sure the corner you tap first is the one that matches row 1, column 1.

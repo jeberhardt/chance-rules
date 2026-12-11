@@ -57,11 +57,14 @@ ROOT_FILES = {"/tiles": "chance_rules_ratio.html", "/chance_rules_ratio.html": "
               "/dice-tiles-design.js": "dice-tiles-design.js"}
 SAMPLES = os.path.join(DATA, "samples")
 CONFIG = os.path.join(DATA, "config.json")
+REFERENCE = os.path.join(DATA, "reference.png")   # camera picture when the corners were tapped
 SANITY_FILE = os.path.join(DATA, "sanity.json")   # holds the write token: never served
 RECENT_THROWS = 16                    # throws kept for /log; older ones are dropped
 
 DEFAULTS = {
     "corners": None,        # tray's inner corners in the camera picture: TL, TR, BR, BL
+                            # (kept on the tray by follow_camera when the camera moves)
+    "ref_corners": None,    # the corners as tapped, in data/reference.png
     "tray_px": 600,         # side of the squared-up tray image the vision works on
     "tray_mm": 127.3,       # inner side of the real tray (6 cells of 21.2 mm)
     "die_mm": 16,           # side of the real die
@@ -76,6 +79,7 @@ DEFAULTS = {
     "fps": 8,
     "lens_hfov_deg": 66,           # Camera Module 3 standard lens, whole sensor (wide lens: 102)
     "floor_depth_mm": 0.0,         # how far the felt lies below where the corners were tapped (the rim)
+    "lens_position": None,         # Camera Module 3 focus in dioptres (1/m), e.g. 3.5; None: autofocus on the tray
     "grid": 4,                     # the tray's floor is read as grid x grid cells; row 1, col 1 is top-left
     # pages served from elsewhere that may read /events: "*" for any, or a list
     # such as ["http://studio.local:3000"]
@@ -100,6 +104,18 @@ def save_config(cfg):
 
 
 # ---- cameras ------------------------------------------------------------------
+def af_window(corners, size, crop, margin=0.1):
+    """The tray's bounding box, grown by margin on each side so the rim is in it,
+    in the sensor coordinates (ScalerCrop) that AfWindows wants."""
+    (cx, cy, cw, ch), (w, h) = crop, size
+    xs, ys = [p[0] for p in corners], [p[1] for p in corners]
+    mx, my = (max(xs) - min(xs)) * margin, (max(ys) - min(ys)) * margin
+    x0, x1 = max(0, min(xs) - mx), min(w, max(xs) + mx)
+    y0, y1 = max(0, min(ys) - my), min(h, max(ys) + my)
+    sx, sy = cw / w, ch / h
+    return (int(cx + x0 * sx), int(cy + y0 * sy), int((x1 - x0) * sx), int((y1 - y0) * sy))
+
+
 class PiCamera:
     def __init__(self, cfg):
         from picamera2 import Picamera2
@@ -111,14 +127,41 @@ class PiCamera:
         frame_us = int(1_000_000 / max(1, cfg["fps"]))
         self.cam.configure(self.cam.create_video_configuration(main={"size": (w, h), "format": "RGB888"}, raw=raw,
                                                                controls={"FrameDurationLimits": (frame_us, frame_us)}))
+        self.cfg = cfg
         self.cam.start()
         time.sleep(1.5)
-        try:
-            self.cam.autofocus_cycle()          # Camera Module 3; others skip this
-        except Exception:
-            pass
+        self.focus()
         if cfg["lock_exposure"]:
             self.lock()
+
+    def focus(self):
+        """Focus on the tray, then hold the lens there so it can't wander off.
+        Autofocus over the whole picture can settle on the table or the dark
+        surround; the tray's own box (with its rim for contrast) is what matters.
+        Camera Module 3 only: other cameras have no focus controls."""
+        from libcamera import controls
+        if "AfMode" not in self.cam.camera_controls:
+            return
+        if self.cfg.get("lens_position") is not None:
+            self.cam.set_controls({"AfMode": controls.AfModeEnum.Manual,
+                                   "LensPosition": float(self.cfg["lens_position"])})
+            print(f"focus fixed at {self.cfg['lens_position']} dioptres (lens_position)", flush=True)
+            return
+        ctl = {"AfMode": controls.AfModeEnum.Auto, "AfRange": controls.AfRangeEnum.Normal}
+        if self.cfg.get("corners"):
+            crop = self.cam.capture_metadata()["ScalerCrop"]
+            ctl.update(AfMetering=controls.AfMeteringEnum.Windows,
+                       AfWindows=[af_window(self.cfg["corners"], self.cfg["camera_size"], crop)])
+        else:
+            ctl.update(AfMetering=controls.AfMeteringEnum.Auto)
+        self.cam.set_controls(ctl)
+        time.sleep(0.2)
+        ok = self.cam.autofocus_cycle()
+        pos = self.cam.capture_metadata().get("LensPosition")
+        if pos is not None:
+            self.cam.set_controls({"AfMode": controls.AfModeEnum.Manual, "LensPosition": pos})
+        print(f"autofocus {'locked' if ok else 'FAILED, kept'} at {pos:.2f} dioptres"
+              f" ({100 / pos:.0f} cm)" if pos else "autofocus: no lens position reported", flush=True)
 
     def lock(self):
         """Freeze exposure and colour so the empty-tray photo stays comparable."""
@@ -259,6 +302,19 @@ class Tracker:
 
 
 # ---- the vision loop -----------------------------------------------------------
+ALIGN_EVERY_S = 2.0         # how often to check whether the camera has moved
+ALIGN_MIN_SCORE = 0.93      # a weaker match than this: the tray isn't in view (real frames: ~0.98)
+ALIGN_LOST_AFTER = 3        # checks in a row with no match before reading stops
+ALIGN_MIN_SHIFT_PX = 1.5    # smaller moves of the corners are ignored
+ALIGN_AGREE_PX = 2.0        # two checks agree on a move if their corners are this close
+REFOCUS_SHIFT_PX = 10.0     # a bigger move than this refocuses the lens
+
+
+def _shift(a, b):
+    """The farthest any of the four corners moved."""
+    return max(math.dist(p, q) for p, q in zip(a, b))
+
+
 class DiceCam:
     def __init__(self, cfg, source, bus):
         self.cfg = cfg
@@ -276,6 +332,11 @@ class DiceCam:
         self.throws = 0
         self.recent = deque(maxlen=RECENT_THROWS)   # the latest throws, oldest first, for /log
         self.pending = {}         # captured crops waiting for a label
+        self.reference = cv2.imread(REFERENCE) if os.path.exists(REFERENCE) else None
+        self.move = None          # last camera move found: reference -> now
+        self.candidate = None     # corners from a move seen once, applied when seen again
+        self.lost = 0             # alignment checks in a row that couldn't find the tray
+        self.focused_at = cfg.get("corners")   # where the lens last focused (PiCamera does at start)
         bg = os.path.join(DATA, "background.png")
         if os.path.exists(bg):
             self.background = cv2.imread(bg)
@@ -307,9 +368,84 @@ class DiceCam:
 
     def calibrate(self, corners):
         self.cfg["corners"] = corners
+        self.set_reference(corners)
         save_config(self.cfg)
         self._set_homography()
         self.background = None
+        self.refocus()
+
+    def refocus(self):
+        """Aim the focus at the tray where it is now."""
+        if hasattr(self.src, "focus"):
+            self.src.focus()
+        self.focused_at = self.cfg.get("corners")
+
+    # ---- keeping the corners on the tray when the camera is nudged or the lid
+    # is shut and opened: each check compares the picture with the one taken
+    # when the corners were tapped, finds how it moved and moves the corners.
+    def set_reference(self, corners):
+        """Remember the picture that goes with these corners (none yet: no-op)."""
+        with self.lock:
+            f = self.raw
+        if f is None:
+            return
+        self.reference = f.copy()
+        self.cfg["ref_corners"] = [list(map(float, p)) for p in corners]
+        self.move = self.candidate = None
+        self.lost = 0
+        os.makedirs(DATA, exist_ok=True)
+        cv2.imwrite(REFERENCE, self.reference)
+
+    def check_alignment(self, frame):
+        """One check. Moves the corners when the same move is seen twice in a
+        row (a hand over the tray can fool one check). Returns what it did:
+        "still", "moved", "unsure" or "lost"."""
+        ref_c = self.cfg.get("ref_corners")
+        if self.reference is None or not ref_c or self.reference.shape != frame.shape:
+            if self.cfg.get("corners"):
+                # no reference yet (or the picture size changed): trust the corners as they are
+                with self.lock:
+                    self.raw = frame
+                self.set_reference(self.cfg["corners"])
+                save_config(self.cfg)
+            return "still"
+        H, score = vision.find_move(self.reference, frame, ref_c, self.move)
+        if H is None or score < ALIGN_MIN_SCORE:
+            self.lost += 1
+            self.candidate = None
+            return "lost" if self.lost >= ALIGN_LOST_AFTER else "unsure"
+        self.lost = 0
+        self.move = H
+        new = vision.move_corners(ref_c, H)
+        if _shift(new, self.cfg["corners"]) < ALIGN_MIN_SHIFT_PX:
+            self.candidate = None
+            return "still"
+        if self.candidate is None or _shift(new, self.candidate) > ALIGN_AGREE_PX:
+            self.candidate = new
+            return "unsure"
+        moved = _shift(new, self.cfg["corners"])
+        self.candidate = None
+        self.cfg["corners"] = [[round(x, 2), round(y, 2)] for x, y in new]
+        save_config(self.cfg)
+        self._set_homography()
+        self.tracker = Tracker()
+        print(f"camera moved {moved:.1f} px (match {score:.3f}): tray corners followed it", flush=True)
+        if self.focused_at is None or _shift(new, self.focused_at) > REFOCUS_SHIFT_PX:
+            self.refocus()
+        return "moved"
+
+    def follow_camera(self):
+        """Background thread: check the alignment every ALIGN_EVERY_S."""
+        while True:
+            time.sleep(ALIGN_EVERY_S)
+            with self.lock:
+                frame = self.raw
+            if frame is None or self.H is None:
+                continue
+            try:
+                self.check_alignment(frame)
+            except Exception:
+                traceback.print_exc()
 
     def capture_background(self):
         """Median of a few frames of the empty tray."""
@@ -358,6 +494,10 @@ class DiceCam:
             H, background = self.H, self.background
             if H is None:
                 self._status("calibrate", "Open /setup and tap the tray's four corners.")
+            elif self.lost >= ALIGN_LOST_AFTER:
+                self.tracker = Tracker()
+                self._status("lost", "Can't find the tray: is the lid shut or the lens covered? "
+                                     "If the camera was moved a lot, tap the corners again in /setup.")
             elif background is None:
                 with self.lock:
                     self.tray = vision.warp(frame, H, self.S)
@@ -850,10 +990,12 @@ def make_handler(app, bus):
                     return self._json({"ok": True})
                 if u.path == "/api/config":
                     for k, v in b.items():
-                        if k in DEFAULTS and k not in ("corners",):
+                        if k in DEFAULTS and k not in ("corners", "ref_corners"):
                             app.cfg[k] = type(DEFAULTS[k])(v) if DEFAULTS[k] is not None else v
                     save_config(app.cfg)
                     app._set_homography()
+                    if "lens_position" in b and hasattr(app.src, "focus"):
+                        app.src.focus()
                     return self._json({"ok": True, "config": app.cfg})
             except Exception as e:
                 return self._json({"ok": False, "error": str(e)}, 400)
@@ -902,6 +1044,8 @@ def main():
     threading.Thread(target=app.run, daemon=True).start()
     if isinstance(src, PiCamera):
         threading.Thread(target=watchdog, args=(app,), daemon=True).start()
+    if isinstance(src, (PiCamera, UsbCamera)):
+        threading.Thread(target=app.follow_camera, daemon=True).start()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(app, bus))
     srv.daemon_threads = True
     print(f"Dice camera on http://localhost:{a.port}/  (setup: /setup; project pages by file name, "
